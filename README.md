@@ -1,63 +1,47 @@
-# KERM Session - Serveur indépendant
+# KERM Session — générateur SESSION_ID pour KERM-MD V2
 
-Génère une session WhatsApp (QR ou code d’appairage) via Baileys.
+Génère une session WhatsApp (QR ou code d'appairage) via Baileys 6.7.23,
+même version et même plateforme macOS que KERM-MD-2.
+Le SESSION_ID produit est le base64 de `creds.json`, exactement le format
+que `MakeSession` de KERM-MD-2 décode. Il est envoyé en message privé
+WhatsApp au numéro connecté, jamais exposé par l'API web.
 
-## Architecture Vercel + Railway (recommandé pour une URL Vercel)
+## Déploiement gratuit recommandé : Render
 
-**Baileys ne peut pas tourner dans une fonction Vercel** (pas de WebSocket persistant).  
-Solution : le **site** sur Vercel, le **moteur WhatsApp** sur Railway. Vercel reverse-proxy `/api/*` et `/qr` vers Railway.
+Baileys exige un process long avec WebSocket : impossible sur Vercel seul.
 
-```
-Navigateur → https://ton-projet.vercel.app (UI)
-           → /api/* et /qr  proxyés vers  Railway (Baileys)
-```
+1. Render → New → Blueprint → repo `kermtech6/Xmd-session-id`
+   (le `render.yaml` crée le service web gratuit, Node 20, healthcheck `/health`).
+2. Attendre le déploiement, ouvrir l'URL `https://xmd-session-id.onrender.com`.
+3. QR (`/scan`) ou code d'appairage (`/pair`) avec le numéro du bot.
+4. Le SESSION_ID arrive en message privé WhatsApp sur ce numéro.
+5. Le coller comme variable d'environnement `SESSION_ID` du déploiement
+   KERM-MD-2 (avec `OWNER_NUMBER`, `SUDO`, `DATABASE_URL` ou `MONGODB_URL`),
+   puis redéployer le bot.
 
-### 1. Railway (déjà fait)
+⚠️ Plan gratuit Render : le service s'endort après ~15 min sans visite et
+met ~1 min à se réveiller. Ouvre la page et attends le QR avant de scanner.
+Un seul utilisateur à la fois : c'est un socket partagé, génère ta session
+puis laisse le service se réinitialiser (automatique après envoi).
 
-Service `Xmd-session-id` en ligne + **Generate Domain**.
+## Option Vercel (front) + backend
 
-### 2. Variable Vercel
+Le site peut aussi vivre sur Vercel, l'API étant proxyée vers le backend
+Render/Railway via `api/railway.js` : définir `SESSION_BACKEND_URL` sur
+Vercel (URL du backend, sans slash final), puis redéployer.
 
-Sur le projet Vercel → **Settings → Environment Variables** :
-
-| Name | Value |
-|------|--------|
-| `SESSION_BACKEND_URL` | `https://TON-SERVICE.up.railway.app` (sans `/` final) |
-
-### 3. Déployer sur Vercel
-
-- Import du repo GitHub `kermtech6/Xmd-session-id`
-- Framework preset : Other
-- Deploy
-
-L’URL Vercel affiche le même UI ; les appels API partent vers Railway via `api/railway.js`.
-
-## Local / Railway seul
+## Local
 
 ```bash
 npm install
 npm start
 ```
 
-→ http://localhost:3999  
-Sur Railway : Generate Domain, pas besoin de `SESSION_BACKEND_URL`.
+→ http://localhost:3999
 
-## Ne pas attendre un Baileys 100 % Vercel
+## Sécurité
 
-Impossible de façon fiable : connexion WhatsApp = process long + WebSocket.  
-Sans Railway (ou équivalent), le front Vercel renverra 503 (`SESSION_BACKEND_URL` manquant) ou 502.
-
-## Utilisation
-
-1. Ouvrir l’URL Vercel (ou Railway)
-2. QR ou code d’appairage
-3. Coller la session dans le bot : `SESSION_ID` / `SESSION_GENEREE`
-
-## Dépannage
-
-| Symptôme | Fix |
-|----------|-----|
-| 503 SESSION_BACKEND_URL | Ajouter la variable sur Vercel + redeploy |
-| 502 Backend injoignable | Vérifier domaine Railway + service Online |
-| QR absent | Attendre / Réinitialiser ; logs Railway |
-| Unexposed sur Railway | Settings → Networking → Generate Domain |
+- Ne partage jamais ton SESSION_ID : il donne accès à ton compte WhatsApp.
+- Le générateur ne rejoint aucun groupe/chaîne automatiquement.
+- Après envoi, le socket du générateur se déconnecte et efface ses creds
+  locaux pour ne pas entrer en conflit avec le bot déployé.

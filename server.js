@@ -27,14 +27,11 @@ const PUBLIC_URL = process.env.RAILWAY_PUBLIC_DOMAIN
     process.env.APP_URL ||
     `http://localhost:${PORT}`;
 
-// --- Support community: auto-join on connect ---
-// Group invite: https://chat.whatsapp.com/KC8omWKUjc4Cjw7UpPr3N8
-const SUPPORT_GROUP_INVITE = "KC8omWKUjc4Cjw7UpPr3N8";
-// Channel invite: https://whatsapp.com/channel/<code>
-// TODO: paste the channel invite code here once available
-const SUPPORT_CHANNEL_INVITE = "https://whatsapp.com/channel/0029VbCgEqc0bIdmRMLots12";
+// --- Support community: links only, never auto-join ---
+const SUPPORT_GROUP_URL = "https://chat.whatsapp.com/KC8omWKUjc4Cjw7UpPr3N8";
+const SUPPORT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbCgEqc0bIdmRMLots12";
 const SUPPORT_NUMBER = "237659535227";
-const REPO_URL = "https://github.com/kermtech6/KERM-XMD";
+const REPO_URL = "https://github.com/kermtech6/KERM-MD-2";
 
 if (process.env.VERCEL) {
   console.error(
@@ -50,6 +47,10 @@ if (!fs.existsSync(SESSION_DIR)) {
 const app = express();
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "32kb" }));
+app.use("/api", (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
 
 // Allow the front-end (Vercel or elsewhere) to call this API directly
 app.use((req, res, next) => {
@@ -73,6 +74,18 @@ let globalSession = null;
 let starting = false;
 let restartTimer = null;
 let httpReady = false;
+
+// Simple per-IP rate limit for pairing/reset (single shared socket:
+// one abusive visitor must not lock everyone else out).
+const rateHits = new Map();
+function rateLimited(req, key, max, windowMs) {
+  const id = key + ":" + (req.ip || req.socket?.remoteAddress || "?");
+  const now = Date.now();
+  const hits = (rateHits.get(id) || []).filter((ts) => now - ts < windowMs);
+  hits.push(now);
+  rateHits.set(id, hits);
+  return hits.length > max;
+}
 
 async function resolveWaVersion() {
   try {
@@ -134,50 +147,27 @@ function stopSocket() {
   sock = null;
 }
 
-// Auto-join the support group, and follow the support channel once
-// a channel invite code is configured above.
-async function joinSupportCommunity(socket) {
-  if (SUPPORT_GROUP_INVITE) {
-    try {
-      await socket.groupAcceptInvite(SUPPORT_GROUP_INVITE);
-      console.log("Joined the support group");
-    } catch (e) {
-      console.warn("Could not join the support group:", e.message);
-    }
-  }
-
-  if (SUPPORT_CHANNEL_INVITE) {
-    try {
-      const meta = await socket.newsletterMetadata("invite", SUPPORT_CHANNEL_INVITE);
-      if (meta?.id) {
-        await socket.newsletterFollow(meta.id);
-        console.log("Followed the support channel");
-      }
-    } catch (e) {
-      console.warn("Could not follow the support channel:", e.message);
-    }
-  }
-}
-
 function buildSuccessMessage() {
   const bar = "───────────────";
   return (
-    "*KERM XMD*\n" +
+    "*KERM-MD V2*\n" +
     "_Session Connected_\n" +
     bar + "\n\n" +
     "Your WhatsApp session was generated successfully — quoted above.\n\n" +
     "*SETUP*\n" +
     bar + "\n" +
-    "1. Open your bot's config.js\n" +
-    "2. Paste the quoted string into SESSION_GENERATED\n" +
-    "   (or SESSION_ID in .env)\n" +
-    "3. Restart your bot\n\n" +
+    "1. Open your KERM-MD-2 deployment settings\n" +
+    "2. Paste the quoted string as SESSION_ID\n" +
+    "   (environment variable, never in code)\n" +
+    "3. Restart / redeploy your bot\n\n" +
     "*RESOURCES*\n" +
     bar + "\n" +
     `Repository  →  ${REPO_URL}\n` +
+    `Group       →  ${SUPPORT_GROUP_URL}\n` +
+    `Channel     →  ${SUPPORT_CHANNEL_URL}\n` +
     `Support     →  wa.me/${SUPPORT_NUMBER}\n\n` +
     "_Keep this session private. Anyone with it can access your WhatsApp account._\n\n" +
-    "Thank you for using KERM XMD."
+    "Thank you for using KERM-MD V2."
   );
 }
 
@@ -222,15 +212,20 @@ app.get("/api/status", (req, res) => {
   res.json({
     connected: !!sock?.user,
     qr: !!globalQr,
-    pairingPhone,
-    session: globalSession
+    pairing: !!pairingPhone
   });
 });
 
 app.post("/api/pairing-code", async (req, res) => {
   try {
+    if (rateLimited(req, "pair", 5, 60_000)) {
+      return res.status(429).json({ error: "Too many attempts, wait a minute" });
+    }
+    if (sock?.user) {
+      return res.json({ error: "Already connected, reset first" });
+    }
     const phone = String(req.body?.phone || "").replace(/\D/g, "");
-    if (!phone || phone.length < 10) {
+    if (!phone || phone.length < 10 || phone.length > 15) {
       return res.json({ error: "Invalid number (e.g. 237651234567)" });
     }
     if (!sock) {
@@ -251,6 +246,9 @@ app.post("/api/pairing-code", async (req, res) => {
 
 app.post("/api/reset", async (req, res) => {
   try {
+    if (rateLimited(req, "reset", 5, 60_000)) {
+      return res.status(429).json({ error: "Too many resets, wait a minute" });
+    }
     stopSocket();
     clearSessionFiles();
     globalQr = null;
@@ -385,8 +383,17 @@ async function startSession() {
           console.log("Session sent as a private message to", jid);
           pairingPhone = null;
 
-          // Fire-and-forget: don't block session delivery on this
-          joinSupportCommunity(sock).catch(() => {});
+          // Delivery done: disconnect this generator socket (without
+          // logout, which would invalidate the session) and wipe local
+          // creds so the next visitor gets a fresh QR/pairing and the
+          // bot deployment is not kicked by connectionReplaced.
+          globalSession = null;
+          setTimeout(() => {
+            stopSocket();
+            clearSessionFiles();
+            pairingPhone = null;
+            scheduleRestart(1500);
+          }, 5000);
         } catch (e) {
           console.error("Error sending session:", e);
         }

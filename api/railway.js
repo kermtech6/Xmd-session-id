@@ -1,8 +1,15 @@
 /**
- * Proxy Vercel → backend Baileys (Railway).
+ * Proxy Vercel → backend Baileys (Render / Railway / Koyeb).
  * Baileys ne peut pas tourner en serverless ; Vercel sert le front + reverse-proxy.
  */
 const BACKEND = (process.env.SESSION_BACKEND_URL || "").replace(/\/$/, "");
+const ALLOWED_PATHS = new Set([
+  "/qr",
+  "/health",
+  "/api/status",
+  "/api/pairing-code",
+  "/api/reset"
+]);
 
 function collectBody(req) {
   return new Promise((resolve, reject) => {
@@ -21,23 +28,18 @@ module.exports = async function handler(req, res) {
   if (!BACKEND) {
     res.status(503).json({
       error:
-        "SESSION_BACKEND_URL manquant. Sur Vercel → Settings → Environment Variables, ajoute l’URL Railway (ex: https://xxx.up.railway.app) sans slash final."
+        "SESSION_BACKEND_URL manquant. Sur Vercel → Settings → Environment Variables, ajoute l'URL du backend (ex: https://xmd-session-id.onrender.com) sans slash final."
     });
     return;
   }
 
   const targetPath = typeof req.query.path === "string" ? req.query.path : "/";
-  if (!targetPath.startsWith("/")) {
+  if (!ALLOWED_PATHS.has(targetPath)) {
     res.status(400).json({ error: "path invalide" });
     return;
   }
 
-  // Reconstruit la query (hors `path` du rewrite)
-  const incoming = new URL(req.url, "http://localhost");
-  const forwardQuery = new URLSearchParams(incoming.search);
-  forwardQuery.delete("path");
-  const qs = forwardQuery.toString();
-  const url = BACKEND + targetPath + (qs ? `?${qs}` : "");
+  const url = BACKEND + targetPath;
 
   try {
     const body = await collectBody(req);
@@ -63,10 +65,6 @@ module.exports = async function handler(req, res) {
     res.status(upstream.status).send(buf);
   } catch (e) {
     console.error("[proxy]", e);
-    res.status(502).json({
-      error: "Backend Railway injoignable",
-      detail: String(e.message || e),
-      backend: BACKEND
-    });
+    res.status(502).json({ error: "Backend session injoignable" });
   }
 };
