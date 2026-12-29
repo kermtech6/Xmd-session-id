@@ -273,10 +273,16 @@ function setStatus(kind, text) {
 
 function poll() {
   fetch('/api/status').then(r => r.json()).then(d => {
-    if (d.connected) {
-      setStatus('connected', d.session ? 'Connected! Session ready below.' : 'Connected! Preparing session…');
-      showSession(d.session);
-      if (d.session && qrIv) { clearInterval(qrIv); qrIv = null; }
+    if (d.connected || d.delivery === 'sent') {
+      qrBox.classList.add('is-connected');
+      if (d.delivery === 'sent') {
+        setStatus('connected', 'Connected! Session sent to your WhatsApp private chat.');
+        if (qrIv) { clearInterval(qrIv); qrIv = null; }
+      } else if (d.delivery === 'failed') {
+        setStatus('error', 'Connected, but sending failed. Tap Reset and scan again.');
+      } else {
+        setStatus('connected', 'Connected! Sending session to your WhatsApp…');
+      }
       return;
     }
     if (d.qr) {

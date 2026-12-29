@@ -12,7 +12,9 @@ const {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
-  fetchLatestWaWebVersion
+  fetchLatestWaWebVersion,
+  jidNormalizedUser,
+  BufferJSON
 } = baileys;
 const { Boom } = require("@hapi/boom");
 const qrcode = require("qrcode");
@@ -74,6 +76,34 @@ let globalSession = null;
 let starting = false;
 let restartTimer = null;
 let httpReady = false;
+// Delivery state exposed by /api/status (never the session itself):
+// idle -> sending -> sent | failed. The QR/pair pages poll this so the
+// user sees "sent to your WhatsApp" instead of an endless "preparing".
+let delivery = { state: "idle", attempts: 0, error: null };
+let delivering = false;
+let deliveredFor = null;
+
+function maskJid(jid) {
+  const digits = String(jid || "").replace(/\D/g, "");
+  return digits ? "***" + digits.slice(-4) : "(unknown)";
+}
+
+// sock.user.id carries a device suffix ("number:12@s.whatsapp.net").
+// Sending the session to that device JID encrypts it for this companion
+// only — the phone never sees it. Always send to the normalized user
+// JID so WhatsApp fans out to the primary phone (self-chat).
+function normalizeTargetJid(raw) {
+  if (!raw) return null;
+  let jid = String(raw).includes("@") ? String(raw) : String(raw) + "@s.whatsapp.net";
+  if (typeof jidNormalizedUser === "function") {
+    try {
+      jid = jidNormalizedUser(jid);
+    } catch (_) {}
+  }
+  // Manual fallback: strip ":device" from the user part.
+  const [user, server] = jid.split("@");
+  return user.split(":")[0] + "@" + (server || "s.whatsapp.net");
+}
 
 // Simple per-IP rate limit for pairing/reset (single shared socket:
 // one abusive visitor must not lock everyone else out).
@@ -147,6 +177,129 @@ function stopSocket() {
   sock = null;
 }
 
+// Wait until creds.json is fully written (me.id present, size stable)
+// instead of guessing with a fixed delay after "open". Returns the
+// base64 session string, or null on timeout.
+async function waitForSessionB64(socket, timeoutMs = 20000) {
+  const credsPath = path.join(SESSION_DIR, "creds.json");
+  const deadline = Date.now() + timeoutMs;
+  let lastSize = -1;
+  while (Date.now() < deadline) {
+    try {
+      if (fs.existsSync(credsPath)) {
+        const raw = fs.readFileSync(credsPath, "utf8");
+        const creds = JSON.parse(raw);
+        if (creds?.me?.id && raw.length === lastSize) {
+          return Buffer.from(raw, "utf8").toString("base64");
+        }
+        lastSize = raw.length;
+      }
+    } catch (_) {
+      // Partial write — keep polling.
+    }
+    await new Promise((r) => setTimeout(r, 700));
+  }
+  const creds = socket?.authState?.creds;
+  if (creds?.me?.id) {
+    const raw = JSON.stringify(creds, BufferJSON?.replacer);
+    return Buffer.from(raw, "utf8").toString("base64");
+  }
+  return null;
+}
+
+// Send the SESSION_ID to the connected account's own private chat.
+// Retries with backoff: a single transient failure (socket hiccup right
+// after pairing) used to lose the session silently forever.
+async function deliverSession(socket) {
+  const userJid = socket?.user?.id;
+  const targetJid = normalizeTargetJid(pairingPhone || userJid);
+  if (!targetJid) {
+    console.error("[SESSION] no target JID on open, cannot deliver");
+    delivery = { state: "failed", attempts: 0, error: "no target" };
+    return;
+  }
+  if (delivering || deliveredFor === targetJid) {
+    console.log("[SESSION] delivery already done/in progress for", maskJid(targetJid));
+    return;
+  }
+  delivering = true;
+  delivery = { state: "sending", attempts: 0, error: null };
+  try {
+    const sessionB64 = await waitForSessionB64(socket);
+    if (!sessionB64) {
+      console.error("[SESSION] creds not ready after timeout for", maskJid(targetJid));
+      delivery = { state: "failed", attempts: 0, error: "creds not ready" };
+      return;
+    }
+    globalSession = sessionB64;
+
+    // Presence first: a companion that never announces itself can have
+    // its self-messages stuck in "waiting for this message".
+    try {
+      await socket.sendPresenceUpdate("available");
+      console.log("[SESSION] presence available sent");
+    } catch (e) {
+      console.warn("[SESSION] presence failed:", e.message);
+    }
+
+    let lastError = null;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      delivery.attempts = attempt;
+      try {
+        if (sock !== socket || !socket.user) throw new Error("socket replaced");
+        console.log(
+          "[SESSION] sending to",
+          maskJid(targetJid),
+          "attempt",
+          attempt
+        );
+        const sessionMsg = await socket.sendMessage(targetJid, { text: sessionB64 });
+        await socket.sendMessage(
+          targetJid,
+          { text: buildSuccessMessage() },
+          { quoted: sessionMsg }
+        );
+        deliveredFor = targetJid;
+        delivery = { state: "sent", attempts: attempt, error: null };
+        console.log("[SESSION] sent to", maskJid(targetJid), "attempt", attempt);
+        pairingPhone = null;
+        globalSession = null;
+        // Give relay/retry receipts time to settle before wiping creds
+        // and freeing the generator for the next visitor. Disconnect
+        // without logout so the delivered session stays valid.
+        setTimeout(() => {
+          if (sock !== socket) return;
+          stopSocket();
+          clearSessionFiles();
+          pairingPhone = null;
+          deliveredFor = null;
+          delivery = { state: "idle", attempts: 0, error: null };
+          scheduleRestart(1500);
+        }, 12000);
+        return;
+      } catch (e) {
+        lastError = e;
+        console.error(
+          "[SESSION] send failed attempt",
+          attempt,
+          "to",
+          maskJid(targetJid) + ":",
+          e.message
+        );
+        await new Promise((r) => setTimeout(r, attempt * 2000));
+      }
+    }
+    delivery = {
+      state: "failed",
+      attempts: 5,
+      error: String(lastError?.message || lastError || "send failed")
+    };
+    console.error("[SESSION] delivery failed after 5 attempts:", delivery.error);
+  } finally {
+    delivering = false;
+  }
+}
+
 function buildSuccessMessage() {
   const bar = "───────────────";
   return (
@@ -212,8 +365,29 @@ app.get("/api/status", (req, res) => {
   res.json({
     connected: !!sock?.user,
     qr: !!globalQr,
-    pairing: !!pairingPhone
+    pairing: !!pairingPhone,
+    delivery: delivery.state,
+    deliveryAttempts: delivery.attempts,
+    deliveryError: delivery.error
   });
+});
+
+// Manual retry if delivery failed while still connected.
+app.post("/api/resend-session", async (req, res) => {
+  if (rateLimited(req, "resend", 5, 60_000)) {
+    return res.status(429).json({ error: "Too many attempts, wait a minute" });
+  }
+  if (!sock?.user) {
+    return res.json({ error: "Not connected, scan the QR or pair first" });
+  }
+  if (delivery.state === "sent") {
+    return res.json({ ok: true, delivery: "sent" });
+  }
+  deliveredFor = null;
+  deliverSession(sock).catch((e) =>
+    console.error("[SESSION] resend error:", e.message)
+  );
+  return res.json({ ok: true, delivery: "sending" });
 });
 
 app.post("/api/pairing-code", async (req, res) => {
@@ -254,6 +428,8 @@ app.post("/api/reset", async (req, res) => {
     globalQr = null;
     globalSession = null;
     pairingPhone = null;
+    deliveredFor = null;
+    delivery = { state: "idle", attempts: 0, error: null };
     scheduleRestart(1000);
     res.json({ ok: true });
   } catch (e) {
@@ -280,7 +456,7 @@ async function startSession() {
       logger,
       browser: Browsers.macOS("Chrome"),
       syncFullHistory: false,
-      markOnlineOnConnect: false,
+      markOnlineOnConnect: true,
       connectTimeoutMs: 60_000,
       defaultQueryTimeoutMs: 60_000,
       keepAliveIntervalMs: 20_000,
@@ -351,52 +527,11 @@ async function startSession() {
 
       if (connection === "open") {
         globalQr = null;
-        console.log("Connected:", sock.user?.id);
-
-        const userJid = sock.user?.id;
-        const targetJid = pairingPhone || userJid;
-        if (!targetJid) return;
-
-        try {
-          await new Promise((r) => setTimeout(r, 2500));
-
-          let sessionB64;
-          const credsPath = path.join(SESSION_DIR, "creds.json");
-          if (fs.existsSync(credsPath)) {
-            sessionB64 = Buffer.from(fs.readFileSync(credsPath, "utf8"), "utf8").toString(
-              "base64"
-            );
-          } else if (sock.authState?.creds) {
-            sessionB64 = Buffer.from(JSON.stringify(sock.authState.creds), "utf8").toString(
-              "base64"
-            );
-          } else {
-            console.error("creds.json not found after connecting");
-            return;
-          }
-
-          globalSession = sessionB64;
-          const jid = targetJid.includes("@") ? targetJid : targetJid + "@s.whatsapp.net";
-
-          const sessionMsg = await sock.sendMessage(jid, { text: sessionB64 });
-          await sock.sendMessage(jid, { text: buildSuccessMessage() }, { quoted: sessionMsg });
-          console.log("Session sent as a private message to", jid);
-          pairingPhone = null;
-
-          // Delivery done: disconnect this generator socket (without
-          // logout, which would invalidate the session) and wipe local
-          // creds so the next visitor gets a fresh QR/pairing and the
-          // bot deployment is not kicked by connectionReplaced.
-          globalSession = null;
-          setTimeout(() => {
-            stopSocket();
-            clearSessionFiles();
-            pairingPhone = null;
-            scheduleRestart(1500);
-          }, 5000);
-        } catch (e) {
-          console.error("Error sending session:", e);
-        }
+        const socket = sock;
+        console.log("[SESSION] connected:", maskJid(socket?.user?.id));
+        deliverSession(socket).catch((e) =>
+          console.error("[SESSION] delivery error:", e.message)
+        );
       }
     });
   } catch (e) {

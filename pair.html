@@ -336,11 +336,18 @@ document.getElementById('getCodeBtn').onclick = async () => {
     pairIv = setInterval(async () => {
       try {
         const st = await (await fetch('/api/status')).json();
-        if (st.connected) {
-          clearInterval(pairIv);
-          pairIv = null;
-          setStatus('connected', st.session ? 'Connected! Session ready below.' : 'Connected! Preparing session…');
-          showSession(st.session);
+        if (st.connected || st.delivery === 'sent') {
+          if (st.delivery === 'sent') {
+            clearInterval(pairIv);
+            pairIv = null;
+            setStatus('connected', 'Connected! Session sent to your WhatsApp private chat.');
+          } else if (st.delivery === 'failed') {
+            clearInterval(pairIv);
+            pairIv = null;
+            setStatus('error', 'Connected, but sending failed. Try again.');
+          } else {
+            setStatus('connected', 'Connected! Sending session to your WhatsApp…');
+          }
         }
       } catch (_) {}
     }, 2500);
