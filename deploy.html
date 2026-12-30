@@ -41,8 +41,8 @@ textarea{width:100%;min-height:96px;resize:vertical;background:#0d0f12;border:1p
 textarea:focus{outline:none;border-color:var(--accent)}
 #session{-webkit-text-security:disc}
 #session.shown{-webkit-text-security:none}
-.field label{display:block;font-size:.8rem;font-weight:700;letter-spacing:.04em;margin-bottom:7px}
-.field label small{color:var(--faint);font-weight:500;letter-spacing:0}
+.field>label{display:block;font-size:.8rem;font-weight:700;letter-spacing:.04em;margin-bottom:7px}
+.field>label small{color:var(--faint);font-weight:500;letter-spacing:0}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .btn{display:inline-flex;align-items:center;gap:8px;padding:12px 20px;border-radius:10px;border:1px solid var(--border);background:var(--card2);color:var(--text);font:inherit;font-weight:600;font-size:.93rem;cursor:pointer}
 .btn svg{width:17px;height:17px;flex-shrink:0}
@@ -58,17 +58,17 @@ textarea:focus{outline:none;border-color:var(--accent)}
 .status{margin-top:14px;font-size:.9rem;color:var(--dim);min-height:1.3em}
 .status.ok{color:var(--green)} .status.err{color:var(--red)}
 label.check{display:flex;gap:9px;align-items:center;color:var(--dim);font-size:.9rem;cursor:pointer}
-.settings{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:14px;margin-top:18px}
-@media(max-width:640px){.settings{grid-template-columns:1fr 1fr}.settings .field:last-child{grid-column:1/-1}}
-.settings input[type=text],.settings input[type=tel]{width:100%;background:#0d0f12;border:1px solid var(--border);border-radius:10px;color:var(--text);padding:12px 14px;font:inherit;font-size:.95rem}
+.settings{display:grid;grid-template-columns:1fr 1.6fr;gap:14px;margin-top:18px}
+.settings .mode-field{grid-column:1/-1}
+@media(max-width:640px){.settings{grid-template-columns:1fr}}
+.settings input[type=text],.settings input[type=tel]{width:100%;min-height:48px;background:#0d0f12;border:1px solid var(--border);border-radius:10px;color:var(--text);padding:12px 14px;font:inherit;font-size:.95rem}
 .settings input:focus{outline:none;border-color:var(--accent)}
-.toggle{display:flex;align-items:center;gap:10px;cursor:pointer;color:var(--dim);font-size:.9rem;font-weight:600}
-.toggle input{position:absolute;opacity:0;pointer-events:none}
-.toggle .track{width:52px;height:30px;border-radius:999px;background:#0d0f12;border:1px solid var(--border);position:relative;flex-shrink:0;transition:background .15s,border-color .15s}
-.toggle .track::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--dim);transition:transform .15s,background .15s}
-.toggle input:checked + .track{background:rgba(139,92,246,.25);border-color:var(--accent)}
-.toggle input:checked + .track::after{transform:translateX(22px);background:var(--accent2)}
-.toggle input:focus-visible + .track{outline:2px solid var(--accent);outline-offset:2px}
+/* Segmented Public/Private switch, full width so nothing can overlap. */
+.mode-switch{display:grid;grid-template-columns:1fr 1fr;gap:4px;width:100%;padding:4px;background:#0d0f12;border:1px solid var(--border);border-radius:12px}
+.mode-switch .mode-opt{position:relative;display:flex;align-items:center;justify-content:center;min-height:44px;padding:10px 12px;border-radius:9px;color:var(--dim);font-size:.95rem;font-weight:700;text-align:center;transition:background .15s,color .15s;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.mode-switch input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.mode-switch.is-public .opt-public,.mode-switch.is-private .opt-private{background:var(--accent);color:#fff}
+.mode-switch:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 ol{margin:6px 0 0 20px;color:var(--dim);line-height:1.75;font-size:.94rem}
 ol b{color:var(--text)}
 code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding:1px 7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85em;color:var(--accent2)}
@@ -148,9 +148,12 @@ code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding
       <div class="row"><button class="btn" id="btn-show" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg><span id="btn-show-label">Show session</span></button></div>
     </div>
     <div class="settings">
-      <div class="field">
-        <label for="mode-toggle">Mode <small>— who can use the bot</small></label>
-        <label class="toggle"><input type="checkbox" id="mode-toggle" checked><span class="track" aria-hidden="true"></span><span id="mode-label">Public</span></label>
+      <div class="field mode-field">
+        <label id="mode-label">Mode <small>— who can use the bot</small></label>
+        <div class="mode-switch is-public" id="mode-switch" role="radiogroup" aria-labelledby="mode-label">
+          <label class="mode-opt opt-public"><input type="radio" name="mode" id="mode-public" value="public" checked><span>Public</span></label>
+          <label class="mode-opt opt-private"><input type="radio" name="mode" id="mode-private" value="private"><span>Private</span></label>
+        </div>
       </div>
       <div class="field">
         <label for="prefix">Prefix <small>— default .</small></label>
@@ -356,7 +359,7 @@ function prefillSudo() {
   } catch (e) { /* invalid session: buildCode reports it */ }
 }
 function panelSettings() {
-  const mode = $("mode-toggle").checked ? "public" : "private";
+  const mode = $("mode-private").checked ? "private" : "public";
   const prefix = $("prefix").value.trim() || ".";
   if (/[\s'"\\`]/.test(prefix)) throw new Error("Prefix cannot contain spaces or quotes. Example: . or !");
   const sudo = $("sudo").value.split(/[,;]+/).map(n => n.replace(/\D/g, "")).filter(Boolean).join(",");
@@ -429,7 +432,7 @@ let prepared = null;      // { code, note, key }
 let prepareSeq = 0;
 function currentKey() {
   return [$("session").value, $("shorten").checked ? "1" : "0",
-    $("mode-toggle").checked ? "public" : "private",
+    $("mode-private").checked ? "private" : "public",
     $("prefix").value, $("sudo").value].join("|");
 }
 
@@ -461,10 +464,13 @@ function schedulePrepare() {
 $("session").addEventListener("input", schedulePrepare);
 $("session").addEventListener("paste", () => setTimeout(prepare, 50));
 $("shorten").addEventListener("change", prepare);
-$("mode-toggle").addEventListener("change", () => {
-  $("mode-label").textContent = $("mode-toggle").checked ? "Public" : "Private";
-  prepare();
-});
+for (const id of ["mode-public", "mode-private"]) {
+  $(id).addEventListener("change", () => {
+    $("mode-switch").classList.toggle("is-private", $("mode-private").checked);
+    $("mode-switch").classList.toggle("is-public", !$("mode-private").checked);
+    prepare();
+  });
+}
 $("prefix").addEventListener("input", schedulePrepare);
 $("sudo").addEventListener("input", () => { sudoTouched = true; schedulePrepare(); });
 
