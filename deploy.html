@@ -39,6 +39,8 @@ h1{font-size:clamp(1.9rem,5vw,2.7rem);letter-spacing:-.035em;line-height:1.08;ma
 .panel{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:22px}
 textarea{width:100%;min-height:96px;resize:vertical;background:#0d0f12;border:1px solid var(--border);border-radius:10px;color:var(--text);padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8rem;line-height:1.5}
 textarea:focus{outline:none;border-color:var(--accent)}
+#session{-webkit-text-security:disc}
+#session.shown{-webkit-text-security:none}
 .field label{display:block;font-size:.8rem;font-weight:700;letter-spacing:.04em;margin-bottom:7px}
 .field label small{color:var(--faint);font-weight:500;letter-spacing:0}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
@@ -132,6 +134,7 @@ code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding
     <div class="field">
       <label for="session">SESSION_ID <small>— from the QR scan or pair code page, injected into your index.js</small></label>
       <textarea id="session" placeholder="Paste your SESSION_ID here…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+      <div class="row"><button class="btn" id="btn-show" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg><span id="btn-show-label">Show session</span></button></div>
     </div>
     <div class="row">
       <label class="check"><input type="checkbox" id="shorten" checked> Shorten the session inside the panel file (gzip, still fully compatible)</label>
@@ -336,10 +339,45 @@ async function guard(fn) {
   catch (e) { setStatus(e.message || String(e), "err"); }
 }
 
+async function copyText(text) {
+  // iOS Safari often rejects clipboard.writeText after async work (template
+  // fetch + gzip) because the tap activation expired: fall back to a
+  // selected readonly textarea + execCommand, which iOS still allows.
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) { /* fall through to legacy copy */ }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.readOnly = true;
+  ta.style.position = "fixed";
+  ta.style.top = "0";
+  ta.style.left = "0";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  ta.remove();
+  return ok;
+}
+
+$("btn-show").addEventListener("click", () => {
+  const s = $("session");
+  const shown = s.classList.toggle("shown");
+  $("btn-show").setAttribute("aria-pressed", String(shown));
+  $("btn-show-label").textContent = shown ? "Hide session" : "Show session";
+});
+
 $("btn-copy").addEventListener("click", () => guard(async () => {
   const { code, note } = await buildCode(true);
-  await navigator.clipboard.writeText(code);
-  setStatus("Full code copied — " + note + ". Paste it as index.js on your panel.", "ok");
+  if (await copyText(code)) {
+    setStatus("Full code copied — " + note + ". Paste it as index.js on your panel.", "ok");
+  } else {
+    setStatus("Copy is blocked by your browser. Use “Download index.js” below, then upload that file on your panel.", "err");
+  }
 }));
 
 $("btn-download").addEventListener("click", () => guard(async () => {
