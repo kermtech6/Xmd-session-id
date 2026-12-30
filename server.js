@@ -349,9 +349,10 @@ app.get("/pair", (req, res) => {
   res.sendFile(path.join(__dirname, "pair.html"));
 });
 
-// Deploy page — generate index.js for VPS / Pterodactyl panel.
-// The session is injected in the visitor's browser only; it is never
-// sent to or logged by this server.
+// Deploy page — Koyeb / Railway / Heroku deploy buttons + index.js
+// generator for VPS / Pterodactyl panel. The session is used in the
+// visitor's browser only; it is never sent to or logged by this server,
+// and never placed in a deploy URL.
 app.get("/deploy", (req, res) => {
   res.sendFile(path.join(__dirname, "deploy.html"));
 });

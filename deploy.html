@@ -3,49 +3,62 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>KERM XMD — Deploy on VPS / Panel</title>
-<meta name="description" content="Generate your KERM XMD index.js for VPS or Pterodactyl panel, with your session injected locally in your browser.">
+<title>KERM XMD — Deploy on Koyeb, Railway, Heroku, VPS or Panel</title>
+<meta name="description" content="Deploy KERM XMD on Koyeb, Railway, Heroku, a VPS or a Pterodactyl panel. Your session stays in your browser — it is never sent to this server.">
 <style>
 :root{--bg:#0b0d0f;--card:#14171a;--card2:#191d21;--border:#262b31;--text:#f2f4f6;--dim:#9aa3ad;--faint:#6b7480;--accent:#8b5cf6;--accent2:#a78bfa;--green:#25d366;--red:#f87171;--radius:14px}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;background:radial-gradient(900px 480px at 50% -10%,#1b1430 0%,var(--bg) 55%);color:var(--text);min-height:100vh;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
-.shell{max-width:920px;margin:0 auto;padding:28px 20px 70px}
-.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:44px}
+.shell{max-width:960px;margin:0 auto;padding:28px 20px 70px}
+.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:44px;flex-wrap:wrap;gap:12px}
 .brand{font-weight:800;font-size:1.05rem;letter-spacing:-.02em}
 .brand span{color:var(--accent2)}
-.nav{display:flex;gap:8px}
+.nav{display:flex;gap:8px;flex-wrap:wrap}
 .nav a{padding:8px 14px;border:1px solid var(--border);border-radius:999px;font-size:.86rem;color:var(--dim);background:rgba(20,23,26,.7)}
 .nav a:hover{color:var(--text);border-color:#39414b}
 h1{font-size:clamp(1.9rem,5vw,2.7rem);letter-spacing:-.035em;line-height:1.08;margin-bottom:12px}
-.sub{color:var(--dim);font-size:1.02rem;line-height:1.55;max-width:640px;margin-bottom:34px}
-.step{font-size:.78rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:30px 0 12px}
+.sub{color:var(--dim);font-size:1.02rem;line-height:1.55;max-width:680px;margin-bottom:34px}
+.step{font-size:.78rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:32px 0 12px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid5{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px}
 @media(max-width:640px){.grid{grid-template-columns:1fr}}
-.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--border);border-radius:var(--radius);padding:22px;cursor:pointer;transition:border-color .15s,transform .15s;text-align:left;color:var(--text);width:100%;font:inherit}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--border);border-radius:var(--radius);padding:20px;cursor:pointer;transition:border-color .15s,transform .15s;text-align:left;color:var(--text);width:100%;font:inherit}
 .card:hover{border-color:#3a424d;transform:translateY(-1px)}
 .card.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 12px 34px -18px rgba(139,92,246,.65)}
 .card .ic{font-size:1.5rem;margin-bottom:12px}
-.card h2{font-size:1.08rem;letter-spacing:-.02em;margin-bottom:6px}
-.card p{color:var(--dim);font-size:.9rem;line-height:1.5}
+.card h2{font-size:1.05rem;letter-spacing:-.02em;margin-bottom:6px}
+.card p{color:var(--dim);font-size:.88rem;line-height:1.5}
+.tag{display:inline-block;margin-top:10px;padding:3px 9px;border-radius:999px;border:1px solid var(--border);color:var(--accent2);font-size:.72rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
 .panel{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:22px}
-textarea{width:100%;min-height:110px;resize:vertical;background:#0d0f12;border:1px solid var(--border);border-radius:10px;color:var(--text);padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8rem;line-height:1.5}
-textarea:focus{outline:none;border-color:var(--accent)}
+textarea{width:100%;min-height:96px;resize:vertical;background:#0d0f12;border:1px solid var(--border);border-radius:10px;color:var(--text);padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8rem;line-height:1.5}
+textarea:focus,input:focus,select:focus{outline:none;border-color:var(--accent)}
+.vars{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
+@media(max-width:640px){.vars{grid-template-columns:1fr}}
+.field label{display:block;font-size:.8rem;font-weight:700;letter-spacing:.04em;margin-bottom:7px}
+.field label small{color:var(--faint);font-weight:500;letter-spacing:0}
+.field input,.field select{width:100%;background:#0d0f12;border:1px solid var(--border);border-radius:10px;color:var(--text);padding:12px 14px;font:inherit;font-size:.93rem}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .btn{display:inline-flex;align-items:center;gap:8px;padding:12px 20px;border-radius:10px;border:1px solid var(--border);background:var(--card2);color:var(--text);font:inherit;font-weight:600;font-size:.93rem;cursor:pointer}
 .btn:hover{border-color:#3a424d}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn.primary:hover{background:#7c4dff}
+.btn.small{padding:8px 13px;font-size:.84rem}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .warn{margin-top:16px;padding:14px 16px;border:1px solid rgba(248,113,113,.35);background:rgba(248,113,113,.08);border-radius:10px;color:#fca5a5;font-size:.9rem;line-height:1.55}
+.note{margin-top:14px;padding:14px 16px;border:1px solid var(--border);background:#0d0f12;border-radius:10px;color:var(--dim);font-size:.9rem;line-height:1.6}
+.note b{color:var(--text)}
 .info{margin-top:14px;color:var(--dim);font-size:.9rem;line-height:1.6}
 .info b{color:var(--text)}
 .status{margin-top:14px;font-size:.9rem;color:var(--dim);min-height:1.3em}
 .status.ok{color:var(--green)} .status.err{color:var(--red)}
 label.check{display:flex;gap:9px;align-items:center;color:var(--dim);font-size:.9rem;cursor:pointer}
 ol{margin:6px 0 0 20px;color:var(--dim);line-height:1.75;font-size:.94rem}
+ol b{color:var(--text)}
 code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding:1px 7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85em;color:var(--accent2)}
-.foot{margin-top:44px;color:var(--faint);font-size:.85rem;text-align:center}
+.link{color:var(--accent2)}
+.hidden{display:none}
+.foot{margin-top:44px;color:var(--faint);font-size:.85rem;text-align:center;line-height:1.7}
 </style>
 </head>
 <body>
@@ -59,47 +72,109 @@ code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding
     </nav>
   </header>
 
-  <h1>Deploy KERM XMD<br>on your VPS or panel</h1>
-  <p class="sub">Get your session first, then generate a ready-to-run <code>index.js</code> with your session already inside. Everything happens in your browser — your session is never sent to this server.</p>
+  <h1>Deploy KERM XMD<br>wherever you want</h1>
+  <p class="sub">Koyeb, Railway, Heroku, your own VPS or a Pterodactyl panel — pick a platform, fill your variables once, then deploy. Everything you type here stays in your browser: your session is <b>never sent to this server</b> and never put in a deploy link.</p>
+
   <div class="grid" style="margin-bottom:8px">
     <div class="panel"><b>What you need</b><ol>
-      <li>Your SESSION_ID — <a href="/scan" style="color:var(--accent2)">scan QR</a> or <a href="/pair" style="color:var(--accent2)">pair code</a> (about a minute)</li>
-      <li>A VPS or a Pterodactyl panel server (Node.js)</li>
-      <li>Nothing else — the file clones and installs KERM XMD itself</li>
+      <li>Your SESSION_ID — <a class="link" href="/scan">scan QR</a> or <a class="link" href="/pair">pair code</a> (about a minute)</li>
+      <li>An account on the platform you choose (or a VPS / panel server)</li>
+      <li>Your owner number, international format without <code>+</code></li>
     </ol></div>
     <div class="panel"><b>How it works</b><ol>
-      <li>Pick a host below</li>
-      <li>Paste your session — injected locally, never uploaded</li>
-      <li>Copy or download <code>index.js</code> and start it</li>
+      <li>Optional: <a class="link" href="https://github.com/kermtech6/KERM-XMD/fork" target="_blank" rel="noopener noreferrer">fork KERM-XMD</a> on GitHub (your own copy, easier updates)</li>
+      <li>Get your session, fill the variables below</li>
+      <li>Click the deploy button of your platform and paste the variables there</li>
     </ol></div>
   </div>
 
-  <div class="step">1 · Choose where you deploy</div>
-  <div class="grid">
-    <button class="card sel" id="card-vps" type="button">
-      <div class="ic">🖥️</div>
-      <h2>VPS</h2>
-      <p>Your own Linux server. Upload <code>index.js</code>, run <code>node index.js</code> — it clones KERM XMD, installs and starts the bot.</p>
+  <div class="step">1 · Choose your platform</div>
+  <div class="grid5" id="platforms">
+    <button class="card" id="card-koyeb" type="button">
+      <div class="ic">☁️</div><h2>Koyeb</h2>
+      <p>One-click from GitHub, Dockerfile build. Free instance available.</p>
+      <span class="tag">1-click</span>
+    </button>
+    <button class="card" id="card-railway" type="button">
+      <div class="ic">🚂</div><h2>Railway</h2>
+      <p>Template deploy from the repo, variables asked in the form.</p>
+      <span class="tag">1-click</span>
+    </button>
+    <button class="card" id="card-vps" type="button">
+      <div class="ic">🖥️</div><h2>VPS</h2>
+      <p>Your own Linux server. Generated <code>index.js</code>, run <code>node index.js</code>.</p>
+      <span class="tag">index.js</span>
     </button>
     <button class="card" id="card-panel" type="button">
-      <div class="ic">🧩</div>
-      <h2>Panel (Pterodactyl)</h2>
-      <p>Hosting panel / KermHosting server. Paste or upload <code>index.js</code> as the startup file and press Start.</p>
+      <div class="ic">🧩</div><h2>Panel (Pterodactyl)</h2>
+      <p>Hosting panel / KermHosting server. Paste <code>index.js</code>, press Start.</p>
+      <span class="tag">index.js</span>
+    </button>
+    <button class="card" id="card-heroku" type="button">
+      <div class="ic">🟣</div><h2>Heroku</h2>
+      <p>Official deploy button, variables declared by <code>app.json</code>.</p>
+      <span class="tag">1-click</span>
     </button>
   </div>
 
-  <div class="step">2 · Paste your session</div>
+  <div class="step">2 · Fill your variables</div>
   <div class="panel">
-    <textarea id="session" placeholder="Paste your SESSION_ID here (from the QR scan or pair code page)…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    <div class="field">
+      <label for="session">SESSION_ID <small>— required, from the QR scan or pair code page</small></label>
+      <textarea id="session" placeholder="Paste your SESSION_ID here…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    </div>
+    <div class="vars">
+      <div class="field">
+        <label for="owner">OWNER_NUMBER <small>— required, e.g. 2376XXXXXXXX</small></label>
+        <input id="owner" inputmode="tel" placeholder="2376XXXXXXXX" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="sudo">SUDO <small>— optional, comma-separated numbers</small></label>
+        <input id="sudo" inputmode="tel" placeholder="2376XXXXXXXX,2376XXXXXXXX" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="prefix">PREFIX <small>— command prefix, default .</small></label>
+        <input id="prefix" value="." maxlength="3" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="mode">MODE <small>— public = everyone, private = owner only</small></label>
+        <select id="mode">
+          <option value="public" selected>public</option>
+          <option value="private">private</option>
+        </select>
+      </div>
+    </div>
     <div class="row">
-      <label class="check"><input type="checkbox" id="shorten" checked> Shorten the session inside the file (gzip, still fully compatible)</label>
+      <label class="check"><input type="checkbox" id="shorten" checked> Shorten the session inside the VPS/panel file (gzip, still fully compatible)</label>
+    </div>
+    <div class="row" aria-label="Copy a variable">
+      <span style="color:var(--faint);font-size:.86rem">Copy for the platform form:</span>
+      <button class="btn small" type="button" data-copy="session">SESSION_ID</button>
+      <button class="btn small" type="button" data-copy="owner">OWNER_NUMBER</button>
+      <button class="btn small" type="button" data-copy="sudo">SUDO</button>
+      <button class="btn small" type="button" data-copy="prefix">PREFIX</button>
+      <button class="btn small" type="button" data-copy="mode">MODE</button>
+      <button class="btn small" type="button" id="btn-copy-all">Copy all (KEY=value)</button>
     </div>
     <div class="status" id="status"></div>
-    <div class="warn">🔒 Keep this file private. The generated <code>index.js</code> contains your WhatsApp session — anyone who gets it can access your account. Never share it, never commit it to a public repo.</div>
+    <div class="warn">🔒 Keep your SESSION_ID private — anyone who gets it can access your WhatsApp account. It is only used locally in this page (copied by you, or injected into the VPS/panel file in your browser). Never share it, never commit it to a public repo.</div>
   </div>
 
-  <div class="step">3 · Get your file</div>
-  <div class="panel">
+  <div class="step" id="step3">3 · Deploy</div>
+
+  <!-- Cloud platforms: official deploy buttons -->
+  <div class="panel hidden" id="cloud-box">
+    <p class="info" id="cloud-howto" style="margin-top:0"></p>
+    <ol id="cloud-steps"></ol>
+    <div class="row">
+      <a class="btn primary" id="cloud-btn" href="#" target="_blank" rel="noopener noreferrer">Deploy</a>
+      <a class="btn" href="https://github.com/kermtech6/KERM-XMD" target="_blank" rel="noopener noreferrer">View the repo</a>
+    </div>
+    <div class="note"><b>Session persistence (recommended):</b> on Koyeb / Railway / Heroku the disk is wiped on every redeploy. Add <code>TURSO_DATABASE_URL</code> and <code>TURSO_AUTH_TOKEN</code> (free database at turso.tech) in the platform variables so the WhatsApp session, settings and sudo survive restarts — otherwise replies can come back as “waiting for this message”. On a VPS or panel this is not needed.</div>
+  </div>
+
+  <!-- VPS / Panel: generated index.js (original flow, unchanged) -->
+  <div class="panel hidden" id="file-box">
     <div class="row" style="margin-top:0">
       <button class="btn primary" id="btn-copy" type="button">📋 Copy the full code</button>
       <button class="btn" id="btn-download" type="button">⬇️ Download index.js</button>
@@ -107,43 +182,148 @@ code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding
     </div>
     <p class="info" id="howto"></p>
     <ol id="steps"></ol>
+    <div class="note">The variables above (OWNER_NUMBER, SUDO, PREFIX, MODE) are written into the generated file as defaults — you can still override them later with real environment variables on the server. Keep the file private: it contains your session.</div>
   </div>
 
-  <p class="foot">No session yet? <a href="/scan" style="color:var(--accent2)">Scan the QR</a> or <a href="/pair" style="color:var(--accent2)">use a pair code</a> first.</p>
+  <p class="foot">No session yet? <a class="link" href="/scan">Scan the QR</a> or <a class="link" href="/pair">use a pair code</a> first.<br>
+  Stuck? Check the platform logs, then test <code>.menu</code> on WhatsApp. Support: <a class="link" href="https://github.com/kermtech6/KERM-XMD" target="_blank" rel="noopener noreferrer">github.com/kermtech6/KERM-XMD</a></p>
 </div>
 
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-let mode = "vps";
+const REPO = "https://github.com/kermtech6/KERM-XMD";
+let platform = "vps";
 let templateCache = null;
+
+const CLOUD = {
+  koyeb: {
+    name: "Koyeb",
+    text: "<b>On Koyeb:</b> the button opens the official Koyeb deploy form pre-filled with the KERM-XMD repo (main branch, Dockerfile build, port 8000). You only add your variables there.",
+    steps: [
+      "Fill your variables above, then click <b>Deploy on Koyeb</b> (sign in / create a free account if asked)",
+      "In the form, keep <b>builder = Dockerfile</b>, branch <code>main</code>, port <code>8000</code>, instance <b>Free</b> (or bigger)",
+      "In <b>Environment variables</b>, add <code>SESSION_ID</code> and <code>OWNER_NUMBER</code> (paste with the copy buttons above), plus <code>SUDO</code> if you use it — <code>PREFIX</code> and <code>MODE</code> are already pre-filled from this page",
+      "Recommended: also add <code>TURSO_DATABASE_URL</code> + <code>TURSO_AUTH_TOKEN</code> (see persistence note below)",
+      "Click <b>Deploy</b>, wait for the build, check the logs, then test <code>.menu</code> on WhatsApp"
+    ],
+    url: () => "https://app.koyeb.com/deploy?type=git&builder=dockerfile" +
+      "&repository=github.com/kermtech6/KERM-XMD&branch=main&name=kerm-xmd" +
+      "&service_type=web&ports=" + encodeURIComponent("8000;http;/") +
+      "&env[PREFIX]=" + encodeURIComponent(vars().prefix || ".") +
+      "&env[MODE]=" + encodeURIComponent(vars().mode || "public")
+  },
+  railway: {
+    name: "Railway",
+    text: "<b>On Railway:</b> the button opens the Railway template form for the KERM-XMD repo. <code>SESSION_ID</code> and <code>OWNER_NUMBER</code> are required there; the rest is optional.",
+    steps: [
+      "Fill your variables above, then click <b>Deploy on Railway</b> (sign in if asked)",
+      "Paste <code>SESSION_ID</code> and <code>OWNER_NUMBER</code> in the form (copy buttons above), and <code>SUDO</code> / <code>PREFIX</code> / <code>MODE</code> if you changed them",
+      "Recommended: fill <code>TURSO_DATABASE_URL</code> + <code>TURSO_AUTH_TOKEN</code> too (persistence note below), or attach a Volume mounted on <code>/data</code> after deploy",
+      "Do <b>not</b> set <code>PORT</code> — Railway provides it",
+      "Click <b>Deploy</b>, watch the logs, then test <code>.menu</code> on WhatsApp"
+    ],
+    url: () => "https://railway.com/new/template?template=" + encodeURIComponent(REPO) +
+      "&envs=SESSION_ID,OWNER_NUMBER&optionalEnvs=SUDO,PREFIX,MODE,TURSO_DATABASE_URL,TURSO_AUTH_TOKEN"
+  },
+  heroku: {
+    name: "Heroku",
+    text: "<b>On Heroku:</b> the official deploy button reads the repo <code>app.json</code> (Node.js + ffmpeg + webp buildpacks) and asks every variable in one form.",
+    steps: [
+      "Fill your variables above, then click <b>Deploy on Heroku</b> (sign in if asked)",
+      "Choose an app name, then paste <code>SESSION_ID</code> and <code>OWNER_NUMBER</code> (copy buttons above) and check <code>SUDO</code> / <code>PREFIX</code> / <code>MODE</code>",
+      "Recommended: also fill <code>TURSO_DATABASE_URL</code> + <code>TURSO_AUTH_TOKEN</code> (persistence note below)",
+      "Do <b>not</b> set <code>PORT</code> — Heroku provides it. Keep <b>one</b> web dyno only",
+      "Click <b>Deploy app</b>, wait for the build, open the logs, then test <code>.menu</code> on WhatsApp"
+    ],
+    url: () => "https://www.heroku.com/deploy?template=" + REPO
+  }
+};
 
 const HOWTO = {
   vps: {
     text: "<b>On your VPS:</b> put <code>index.js</code> in an empty folder, then run it. It clones KERM XMD, installs dependencies and keeps the bot running with auto-restart.",
-    steps: ["Install Node.js 20+ and git on the VPS", "Upload <code>index.js</code> to a new folder", "Run <code>node index.js</code> (or with pm2: <code>pm2 start index.js</code>)", "The bot connects with your session — done"]
+    steps: ["Install Node.js 20+ and git on the VPS", "Upload <code>index.js</code> to a new folder", "Run <code>node index.js</code> (or with pm2: <code>pm2 start index.js</code>)", "The bot connects with your session — test <code>.menu</code> on WhatsApp"]
   },
   panel: {
     text: "<b>On your panel:</b> create a Node.js server, replace the startup file with this <code>index.js</code> (paste the copied code, or upload the file), then press Start.",
-    steps: ["Create a Node.js server on the panel", "Open the file manager and replace <code>index.js</code> with the generated code", "Set the startup file to <code>index.js</code> if the panel asks", "Press Start — the bot connects with your session"]
+    steps: ["Create a Node.js server on the panel", "Open the file manager and replace <code>index.js</code> with the generated code", "Set the startup file to <code>index.js</code> if the panel asks", "Press Start — the bot connects with your session, test <code>.menu</code>"]
   }
 };
 
-function renderHowto() {
-  $("howto").innerHTML = HOWTO[mode].text;
-  $("steps").innerHTML = HOWTO[mode].steps.map(s => "<li>" + s + "</li>").join("");
-  $("card-vps").classList.toggle("sel", mode === "vps");
-  $("card-panel").classList.toggle("sel", mode === "panel");
+function vars() {
+  const digits = (s) => String(s || "").split(/[,;]+/).map(n => n.replace(/[^0-9]/g, "")).filter(Boolean).join(",");
+  return {
+    session: $("session").value.trim().replace(/\s+/g, ""),
+    owner: digits($("owner").value),
+    sudo: digits($("sudo").value),
+    prefix: $("prefix").value.trim() || ".",
+    mode: $("mode").value === "private" ? "private" : "public"
+  };
 }
-$("card-vps").addEventListener("click", () => { mode = "vps"; renderHowto(); });
-$("card-panel").addEventListener("click", () => { mode = "panel"; renderHowto(); });
-renderHowto();
 
 function setStatus(msg, cls) {
   const el = $("status");
   el.textContent = msg || "";
   el.className = "status" + (cls ? " " + cls : "");
 }
+
+function render() {
+  for (const id of ["koyeb", "railway", "vps", "panel", "heroku"]) {
+    $("card-" + id).classList.toggle("sel", platform === id);
+  }
+  const isCloud = !!CLOUD[platform];
+  $("cloud-box").classList.toggle("hidden", !isCloud);
+  $("file-box").classList.toggle("hidden", isCloud);
+  if (isCloud) {
+    const c = CLOUD[platform];
+    $("step3").textContent = "3 · Deploy on " + c.name;
+    $("cloud-howto").innerHTML = c.text;
+    $("cloud-steps").innerHTML = c.steps.map(s => "<li>" + s + "</li>").join("");
+    $("cloud-btn").textContent = "🚀 Deploy on " + c.name;
+    $("cloud-btn").href = c.url();
+  } else {
+    $("step3").textContent = "3 · Get your file";
+    $("howto").innerHTML = HOWTO[platform].text;
+    $("steps").innerHTML = HOWTO[platform].steps.map(s => "<li>" + s + "</li>").join("");
+  }
+}
+for (const id of ["koyeb", "railway", "vps", "panel", "heroku"]) {
+  $("card-" + id).addEventListener("click", () => { platform = id; render(); });
+}
+$("prefix").addEventListener("input", render);
+$("mode").addEventListener("change", render);
+render();
+
+// Warn (without blocking) if required vars look empty when leaving to a platform.
+$("cloud-btn").addEventListener("click", () => {
+  const v = vars();
+  if (!v.session || !v.owner) {
+    setStatus("⚠️ " + (!v.session ? "SESSION_ID" : "OWNER_NUMBER") + " is empty above — you will have to type it in the platform form. The deploy page still opens.", "err");
+  } else {
+    setStatus("Opening " + CLOUD[platform].name + "… paste your variables there with the copy buttons. Your session is not in the link.", "ok");
+  }
+});
+
+document.querySelectorAll("[data-copy]").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    const v = vars();
+    const val = v[btn.dataset.copy];
+    if (!val) { setStatus("That variable is empty — fill it first.", "err"); return; }
+    try {
+      await navigator.clipboard.writeText(val);
+      setStatus("✅ Copied — paste it as " + btn.textContent.trim() + " on the platform.", "ok");
+    } catch (e) { setStatus("Copy failed — select the field and copy manually.", "err"); }
+  });
+});
+$("btn-copy-all").addEventListener("click", async () => {
+  const v = vars();
+  const lines = ["SESSION_ID=" + v.session, "OWNER_NUMBER=" + v.owner, "SUDO=" + v.sudo, "PREFIX=" + v.prefix, "MODE=" + v.mode];
+  try {
+    await navigator.clipboard.writeText(lines.join("\n"));
+    setStatus("✅ All variables copied (KEY=value). Keep this private — it contains your session.", "ok");
+  } catch (e) { setStatus("Copy failed — copy each variable instead.", "err"); }
+});
 
 async function getTemplate() {
   if (templateCache) return templateCache;
@@ -178,13 +358,30 @@ async function shortenSession(json) {
   return "KERMGZ:" + btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+// Write the filled variables into the template defaults (env still wins).
+function injectVars(code) {
+  const v = vars();
+  const set = (name, fallback, value) => {
+    if (!value) return;
+    const from = "const " + name + " = process.env." + name + " || '" + fallback + "'";
+    const to = "const " + name + " = process.env." + name + " || " + JSON.stringify(value);
+    if (code.includes(from)) code = code.split(from).join(to);
+  };
+  set("OWNER_NUMBER", "", v.owner);
+  set("SUDO", "", v.sudo);
+  if (v.prefix !== ".") set("PREFIX", ".", v.prefix);
+  if (v.mode !== "public") set("MODE", "public", v.mode);
+  return code;
+}
+
 async function buildCode(withSession) {
   const tpl = await getTemplate();
-  if (!withSession) return { code: tpl, note: "without session — replace TA SESSION ICI with your SESSION_ID later" };
-  const raw = $("session").value;
+  if (!withSession) {
+    return { code: injectVars(tpl), note: "without session — replace TA SESSION ICI with your SESSION_ID later" };
+  }
   let decoded;
   try {
-    decoded = decodeSession(raw);
+    decoded = decodeSession($("session").value);
   } catch (e) {
     throw new Error("That does not look like a valid session. Paste the full SESSION_ID you received on WhatsApp.");
   }
@@ -199,7 +396,7 @@ async function buildCode(withSession) {
     }
   }
   if (!tpl.includes("TA SESSION ICI")) throw new Error("template marker missing");
-  return { code: tpl.split("TA SESSION ICI").join(injected), note };
+  return { code: injectVars(tpl.split("TA SESSION ICI").join(injected)), note };
 }
 
 function download(code) {
@@ -220,7 +417,7 @@ async function guard(fn) {
 $("btn-copy").addEventListener("click", () => guard(async () => {
   const { code, note } = await buildCode(true);
   await navigator.clipboard.writeText(code);
-  setStatus("✅ Full code copied — " + note + ". Paste it as index.js on your " + (mode === "vps" ? "VPS" : "panel") + ".", "ok");
+  setStatus("✅ Full code copied — " + note + ". Paste it as index.js on your " + (platform === "vps" ? "VPS" : "panel") + ".", "ok");
 }));
 
 $("btn-download").addEventListener("click", () => guard(async () => {
