@@ -1,0 +1,677 @@
+
+
+const { spawn, spawnSync } = require('child_process')
+const fs = require('fs')
+const path = require('path')
+
+// ---------- parametres ----------
+const REPO = 'https://github.com/kermtech6/KERM-XMD.git'
+const APP = path.resolve('kerm')              // dossier ou vit le bot
+const SESSION_DIR = path.resolve('session')   // session persistante, HORS du repo (survit aux redemarrages)
+
+// session du compte (creds.json encode en base64) : mets TA session ici (generateur KERM)
+const SESSION_B64 = 'TA SESSION ICI'
+
+// reglages (modifiables)
+const OWNER_NUMBER = process.env.OWNER_NUMBER || ''   // ton numero (format international, sans +)
+const PREFIX = process.env.PREFIX || '.'
+const MODE = process.env.MODE || 'public'
+const SUDO = process.env.SUDO || ''
+const PORT = process.env.PORT || process.env.SERVER_PORT || '8000'
+
+// ---------- vv + antivv (vues uniques), charge dans le bot via NODE_OPTIONS ----------
+const VV_FILE = path.resolve('kerm-vv.js')
+const VV_DIR = path.resolve('data', 'kerm-vv')
+
+// ==== DEBUT MODULE VV ====
+function kermVvModule() {
+  'use strict'
+  if (global.__kermVvLoaded) return
+  global.__kermVvLoaded = true
+  const Module = require('module')
+  const fs = require('fs')
+  const path = require('path')
+
+  const DIR = process.env.KERM_VV_DIR || path.join(process.cwd(), 'kerm-vv')
+  const STORE_FILE = path.join(DIR, 'store.json')
+  const CONF_FILE = path.join(DIR, 'antivv.json')
+  const MAX_ITEMS = 150
+  const MAX_AGE = 7 * 24 * 3600 * 1000
+  const MAX_FILE = 60 * 1024 * 1024
+  const MEDIA = ['imageMessage', 'videoMessage', 'audioMessage']
+  const SCOPES = ['pm', 'gm', 'no-pm', 'no-gm']
+  const log = (m) => { try { process.stdout.write('[KERM-VV] ' + m + '\n') } catch (e) {} }
+
+  try { fs.mkdirSync(DIR, { recursive: true }) } catch (e) {}
+  const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch (e) { return d } }
+  const writeJson = (f, v) => {
+    try { fs.writeFileSync(f + '.tmp', JSON.stringify(v)); fs.renameSync(f + '.tmp', f) } catch (e) { log('ecriture impossible ' + f + ' : ' + e.message) }
+  }
+
+  const conf = Object.assign({ mode: 'vv', dest: null, scope: null, only: [], ignore: [] }, readJson(CONF_FILE, {}))
+  const store = readJson(STORE_FILE, {})
+  const saveConf = () => writeJson(CONF_FILE, conf)
+  const saveStore = () => writeJson(STORE_FILE, store)
+
+  // garde au plus 150 vues uniques, 7 jours max (fichiers temporaires du cache)
+  function prune() {
+    const now = Date.now()
+    const ids = Object.keys(store).sort((a, b) => store[a].ts - store[b].ts)
+    let left = ids.length
+    let changed = false
+    for (const id of ids) {
+      if (now - store[id].ts > MAX_AGE || left > MAX_ITEMS) {
+        try { fs.unlinkSync(path.join(DIR, store[id].file)) } catch (e) {}
+        delete store[id]
+        left--
+        changed = true
+      }
+    }
+    if (changed) saveStore()
+  }
+
+  // ---------- lecture des messages ----------
+  function unwrap(m) {
+    for (let i = 0; i < 8 && m; i++) {
+      if (m.ephemeralMessage && m.ephemeralMessage.message) m = m.ephemeralMessage.message
+      else if (m.documentWithCaptionMessage && m.documentWithCaptionMessage.message) m = m.documentWithCaptionMessage.message
+      else if (m.deviceSentMessage && m.deviceSentMessage.message) m = m.deviceSentMessage.message
+      else break
+    }
+    return m
+  }
+  function viewOnceOf(m) {
+    m = unwrap(m)
+    if (!m) return null
+    const w = m.viewOnceMessage || m.viewOnceMessageV2 || m.viewOnceMessageV2Extension
+    if (w && w.message) {
+      const inner = unwrap(w.message)
+      const t = MEDIA.find((k) => inner && inner[k])
+      return t ? { type: t, content: inner[t] } : null
+    }
+    const t = MEDIA.find((k) => m[k])
+    if (t && m[t].viewOnce) return { type: t, content: m[t] }
+    return null
+  }
+  function anyMediaOf(m) {
+    const vo = viewOnceOf(m)
+    if (vo) return vo
+    m = unwrap(m)
+    if (!m) return null
+    const t = MEDIA.find((k) => m[k])
+    return t ? { type: t, content: m[t] } : null
+  }
+  function textOf(m) {
+    m = unwrap(m)
+    if (!m) return ''
+    return m.conversation || (m.extendedTextMessage && m.extendedTextMessage.text) ||
+      (m.imageMessage && m.imageMessage.caption) || (m.videoMessage && m.videoMessage.caption) || ''
+  }
+  function ctxOf(m) {
+    m = unwrap(m)
+    if (!m) return null
+    for (const k of Object.keys(m)) if (m[k] && typeof m[k] === 'object' && m[k].contextInfo) return m[k].contextInfo
+    return null
+  }
+  const digits = (j) => String(j || '').split('@')[0].split(':')[0].replace(/\D/g, '')
+  function toJid(s) {
+    s = String(s || '').trim()
+    if (!s) return null
+    if (/@(g\.us|s\.whatsapp\.net|lid)$/.test(s)) return s
+    const d = s.replace(/\D/g, '')
+    return d.length >= 7 ? d + '@s.whatsapp.net' : null
+  }
+
+  // ---------- prefixe + droits (proprio, sudo de l'env, sudo du coeur s'il les garde en memoire) ----------
+  const PREFIXES = Array.from(new Set(['.'].concat(String(process.env.PREFIX || '').split('').filter((c) => /[^\w\s]/.test(c)))))
+  function parseCmd(text) {
+    const t = String(text || '').trim()
+    if (!t || !PREFIXES.includes(t[0])) return null
+    const m = t.slice(1).trim().match(/^(vv|viewonce|retrive|antivv|antiviewonce)(?:\s+([\s\S]*))?$/i)
+    return m ? { name: m[1].toLowerCase(), arg: (m[2] || '').trim() } : null
+  }
+  let sudoCache = { t: 0, set: new Set() }
+  function allowedSet(sock) {
+    if (Date.now() - sudoCache.t < 10000) return sudoCache.set
+    const out = new Set()
+    const add = (v, depth) => {
+      depth = depth || 0
+      if (v == null || depth > 3) return
+      if (Array.isArray(v) || v instanceof Set) return v.forEach((x) => add(x, depth + 1))
+      if (typeof v === 'string' || typeof v === 'number') {
+        String(v).split(/[,;\s]+/).forEach((s) => { const d = digits(s); if (d.length >= 7) out.add(d) })
+      }
+    }
+    add(process.env.OWNER_NUMBER)
+    add(process.env.SUDO)
+    for (const g of ['sudo', 'SUDO', 'sudoList']) { try { add(global[g]) } catch (e) {} }
+    try {
+      for (const id of Object.keys(require.cache)) {
+        if (!/config\.js$/i.test(id)) continue
+        const e = require.cache[id] && require.cache[id].exports
+        if (e && typeof e === 'object') for (const k of ['SUDO', 'sudo', 'OWNER_NUMBER', 'SUDO_NUMBERS']) { try { add(e[k]) } catch (x) {} }
+      }
+    } catch (e) {}
+    try { add(digits(sock.user && sock.user.id)) } catch (e) {}
+    sudoCache = { t: Date.now(), set: out }
+    return out
+  }
+  function senderIds(msg) {
+    const k = msg.key || {}
+    const pm = k.remoteJid && !String(k.remoteJid).endsWith('@g.us') ? k.remoteJid : null
+    return [k.participant, k.participantPn, k.participantAlt, k.senderPn, k.remoteJidAlt, msg.participant, pm]
+      .filter(Boolean).map(digits).filter(Boolean)
+  }
+  function isAuthorized(sock, msg) {
+    if (msg.key && msg.key.fromMe) return true
+    const set = allowedSet(sock)
+    return senderIds(msg).some((d) => set.has(d))
+  }
+  function ours(sock, msg) {
+    if (!msg || !msg.key || !msg.message) return null
+    const c = parseCmd(textOf(msg.message))
+    if (!c || !isAuthorized(sock, msg)) return null
+    return c
+  }
+
+  // ---------- telechargement / envoi ----------
+  let B = null
+  async function download(sock, type, content, key) {
+    const kind = type.replace('Message', '')
+    if (B && typeof B.downloadContentFromMessage === 'function') {
+      try {
+        const stream = await B.downloadContentFromMessage(content, kind)
+        const chunks = []
+        for await (const c of stream) chunks.push(c)
+        return Buffer.concat(chunks)
+      } catch (e) { log('telechargement direct rate (' + e.message + '), essai avec re-upload') }
+    }
+    if (B && typeof B.downloadMediaMessage === 'function') {
+      const noop = () => {}
+      const logger = { level: 'silent', child() { return logger }, trace: noop, debug: noop, info: noop, warn: noop, error: noop, fatal: noop }
+      return await B.downloadMediaMessage({ key, message: { [type]: content } }, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage })
+    }
+    throw new Error('fonctions de telechargement Baileys introuvables')
+  }
+  function ownerJid(sock) {
+    const o = digits(String(process.env.OWNER_NUMBER || '').split(',')[0])
+    return (o || digits(sock.user && sock.user.id)) + '@s.whatsapp.net'
+  }
+  async function sendEntry(sock, to, entry, buf, header, quoted) {
+    const cap = [header, entry.caption].filter(Boolean).join('\n\n')
+    const opts = quoted ? { quoted } : {}
+    const mentions = header && entry.sender ? [entry.sender] : []
+    if (entry.type === 'audioMessage') {
+      await sock.sendMessage(to, { audio: buf, mimetype: entry.mimetype || 'audio/ogg; codecs=opus', ptt: !!entry.ptt }, opts)
+      if (cap) await sock.sendMessage(to, { text: cap, mentions })
+      return
+    }
+    const p = entry.type === 'imageMessage' ? { image: buf, caption: cap } : { video: buf, caption: cap, mimetype: entry.mimetype || 'video/mp4' }
+    if (mentions.length) p.mentions = mentions
+    await sock.sendMessage(to, p, opts)
+  }
+  const reply = (sock, msg, text) => sock.sendMessage(msg.key.remoteJid, { text }, { quoted: msg })
+
+  // ---------- anti vue unique : on garde chaque vue unique a l'arrivee ----------
+  async function autoForward(sock, entry, buf) {
+    const isGroup = entry.chat.endsWith('@g.us')
+    if (conf.only.length && !conf.only.includes(entry.chat)) return
+    if (conf.ignore.includes(entry.chat)) return
+    const s = conf.scope
+    if ((s === 'pm' && isGroup) || (s === 'gm' && !isGroup) || (s === 'no-pm' && !isGroup) || (s === 'no-gm' && isGroup)) return
+    const to = conf.dest === 'g' ? entry.chat : conf.dest === 'p' ? ownerJid(sock) : conf.dest
+    if (!to) return
+    let where = entry.chat
+    if (isGroup) { try { where = (await sock.groupMetadata(entry.chat)).subject || entry.chat } catch (e) {} }
+    const header = 'Vue unique de @' + digits(entry.sender) + (isGroup ? '\nGroupe : ' + where : '\nEn prive')
+    await sendEntry(sock, to, entry, buf, header)
+  }
+  async function capture(sock, msg) {
+    if (conf.mode === 'off') return
+    const vo = viewOnceOf(msg.message)
+    if (!vo) return
+    const id = msg.key.id
+    const chat = msg.key.remoteJid
+    if (!id || store[id] || !chat || chat === 'status@broadcast') return
+    log('vue unique recue (' + vo.type.replace('Message', '') + ') dans ' + chat + ', telechargement...')
+    let buf
+    try { buf = await download(sock, vo.type, vo.content, msg.key) } catch (e) { return log('vue unique non telechargee : ' + e.message) }
+    if (!buf || !buf.length || buf.length > MAX_FILE) return
+    const ext = vo.type === 'imageMessage' ? 'jpg' : vo.type === 'videoMessage' ? 'mp4' : 'ogg'
+    const file = String(id).replace(/[^\w-]/g, '') + '.' + ext
+    fs.writeFileSync(path.join(DIR, file), buf)
+    const sender = (msg.key.fromMe ? sock.user && sock.user.id : msg.key.participant || msg.key.remoteJid) || ''
+    store[id] = {
+      file, type: vo.type, mimetype: vo.content.mimetype || '', caption: vo.content.caption || '',
+      ptt: !!vo.content.ptt, chat, sender, ts: Date.now(),
+    }
+    saveStore()
+    prune()
+    log('vue unique gardee (' + vo.type.replace('Message', '') + ') depuis ' + chat)
+    if (conf.mode === 'forward' && !msg.key.fromMe && store[id]) {
+      await autoForward(sock, store[id], buf).catch((e) => log('transfert rate : ' + e.message))
+    }
+  }
+
+  // ---------- commandes ----------
+  async function cmdVv(sock, msg, arg) {
+    const p = PREFIXES[0]
+    const chat = msg.key.remoteJid
+    const ctx = ctxOf(msg.message)
+    if (!ctx || !ctx.stanzaId) return reply(sock, msg, 'Reponds a une vue unique (photo, video ou vocal) avec ' + p + 'vv.')
+    const to = arg.toLowerCase() === 'p' ? ownerJid(sock) : toJid(arg) || chat
+    const quoted = to === chat ? msg : null
+    const entry = store[ctx.stanzaId]
+    if (entry) {
+      let buf = null
+      try { buf = fs.readFileSync(path.join(DIR, entry.file)) } catch (e) {}
+      if (buf) return sendEntry(sock, to, entry, buf, '', quoted)
+    }
+    const q = ctx.quotedMessage && anyMediaOf(ctx.quotedMessage)
+    if (q && q.content && q.content.mediaKey && (q.content.directPath || q.content.url)) {
+      try {
+        const key = { remoteJid: chat, id: ctx.stanzaId, participant: ctx.participant, fromMe: false }
+        const buf = await download(sock, q.type, q.content, key)
+        const e2 = { type: q.type, mimetype: q.content.mimetype || '', caption: q.content.caption || '', ptt: !!q.content.ptt }
+        return sendEntry(sock, to, e2, buf, '', quoted)
+      } catch (e) { log('vv via la citation rate : ' + e.message) }
+    }
+    return reply(sock, msg, conf.mode === 'off'
+      ? "Je n'ai pas garde cette vue unique : l'anti vue unique est coupe. Tape " + p + 'antivv vv et je garderai les prochaines.'
+      : "Je n'ai pas pu recuperer cette vue unique. WhatsApp ne donne pas le contenu des vues uniques aux appareils lies, et le bot en est un. J'ai demande au telephone du bot de me la renvoyer, il n'a pas repondu.")
+  }
+  function status() {
+    const mode = conf.mode === 'forward'
+      ? 'transfert vers ' + (conf.dest === 'g' ? 'le chat d\'origine' : conf.dest === 'p' ? 'le proprietaire' : conf.dest) + (conf.scope ? ' (' + conf.scope + ')' : '')
+      : conf.mode === 'vv' ? 'je garde pour vv' : 'coupe'
+    return 'Anti vue unique : ' + mode + '\nUniquement depuis : ' + (conf.only.join(', ') || '-') +
+      '\nIgnores : ' + (conf.ignore.join(', ') || '-') + '\nEn memoire : ' + Object.keys(store).length
+  }
+  function help(p) {
+    return [
+      p + 'antivv vv : je garde les vues uniques, tu les recuperes avec ' + p + 'vv',
+      p + 'antivv g : je les renvoie dans le chat d\'origine',
+      p + 'antivv p : je te les envoie en prive',
+      p + 'antivv <numero> [pm|gm|no-pm|no-gm] : je les envoie a ce numero',
+      p + 'antivv only|ignore|remove [numero] : filtrer les chats (sans numero = ce chat)',
+      p + 'antivv clear : vider les filtres',
+      p + 'antivv off : couper',
+      p + 'antivv list : voir le reglage',
+      '',
+      p + 'vv en reponse a une vue unique : je la renvoie ici (' + p + 'vv p : en prive, ' + p + 'vv <numero> : a ce numero)',
+    ].join('\n')
+  }
+  async function cmdAntivv(sock, msg, arg) {
+    const p = PREFIXES[0]
+    const parts = arg.split(/\s+/).filter(Boolean)
+    const cmd = (parts[0] || '').toLowerCase()
+    const rest = parts.slice(1)
+    const chat = msg.key.remoteJid
+    if (!cmd) return reply(sock, msg, status() + '\n\n' + help(p))
+    if (cmd === 'list') return reply(sock, msg, status())
+    if (cmd === 'only' || cmd === 'ignore' || cmd === 'remove') {
+      const jids = rest.length ? rest.map(toJid).filter(Boolean) : [chat]
+      if (!jids.length) return reply(sock, msg, 'Numero ou groupe invalide.')
+      if (cmd === 'remove') {
+        conf.only = conf.only.filter((j) => !jids.includes(j))
+        conf.ignore = conf.ignore.filter((j) => !jids.includes(j))
+        saveConf()
+        return reply(sock, msg, 'Retire des deux listes.')
+      }
+      conf[cmd] = Array.from(new Set(conf[cmd].concat(jids)))
+      saveConf()
+      return reply(sock, msg, cmd === 'only' ? 'Ok, je ne transfere plus que les vues uniques de ces chats.' : 'Ok, je laisse tranquilles les vues uniques de ces chats.')
+    }
+    if (cmd === 'clear') {
+      conf.only = []
+      conf.ignore = []
+      saveConf()
+      return reply(sock, msg, 'Les deux listes sont videes.')
+    }
+    if (cmd === 'off' || cmd === 'false' || cmd === 'stop') {
+      Object.assign(conf, { mode: 'off', dest: null, scope: null })
+      saveConf()
+      return reply(sock, msg, 'Anti vue unique coupe. Je ne garde plus rien.')
+    }
+    if (cmd === 'vv' || cmd === 'on') {
+      Object.assign(conf, { mode: 'vv', dest: null, scope: null })
+      saveConf()
+      return reply(sock, msg, 'C\'est bon, je garde les vues uniques en silence. Recupere-les avec ' + p + 'vv en reponse.')
+    }
+    const dest = cmd === 'g' || cmd === 'p' ? cmd : toJid(parts[0])
+    if (!dest) return reply(sock, msg, status() + '\n\n' + help(p))
+    const scope = (rest[0] || '').toLowerCase() || null
+    if (scope && !SCOPES.includes(scope)) return reply(sock, msg, 'Portee inconnue : ' + scope + '. Choix : pm, gm, no-pm, no-gm')
+    Object.assign(conf, { mode: 'forward', dest, scope })
+    saveConf()
+    return reply(sock, msg, dest === 'g' ? 'Les vues uniques seront renvoyees dans le chat ou elles arrivent.'
+      : dest === 'p' ? 'Les vues uniques te seront envoyees en prive.' : 'Les vues uniques seront envoyees a ' + dest + '.')
+  }
+
+  // ---------- branchement sur le socket ----------
+  const handled = new Set()
+  async function onUpsert(sock, up) {
+    if (!up || !Array.isArray(up.messages)) return
+    if (up.requestId) log('reponse du telephone recue (' + up.messages.length + ' message(s))')
+    for (const msg of up.messages) {
+      try {
+        if (!msg || !msg.key || !msg.message) continue
+        capture(sock, msg).catch((e) => log('capture : ' + e.message))
+        if (up.type !== 'notify') continue
+        const c = ours(sock, msg)
+        if (!c || handled.has(msg.key.id)) continue
+        handled.add(msg.key.id)
+        if (handled.size > 500) handled.delete(handled.values().next().value)
+        log('commande ' + c.name + ' de ' + (msg.key.fromMe ? 'moi' : senderIds(msg)[0] || '?'))
+        if (c.name === 'antivv' || c.name === 'antiviewonce') await cmdAntivv(sock, msg, c.arg)
+        else await cmdVv(sock, msg, c.arg)
+      } catch (e) { log('erreur : ' + e.message) }
+    }
+  }
+  // le coeur ne recoit pas les .vv / .antivv qu'on traite (sinon double reponse)
+  function filterUpsert(sock, up) {
+    if (!up || up.type !== 'notify' || !Array.isArray(up.messages)) return up
+    const keep = up.messages.filter((m) => !ours(sock, m))
+    return keep.length === up.messages.length ? up : Object.assign({}, up, { messages: keep })
+  }
+  const LWRAP = new WeakMap()
+  let attached = 0
+  function attach(sock) {
+    if (!sock || !sock.ev || typeof sock.ev.on !== 'function' || sock.__kermVv) return
+    sock.__kermVv = true
+    const ev = sock.ev
+    const on = ev.on.bind(ev)
+    ev.on = function (event, listener) {
+      if (event === 'messages.upsert' && typeof listener === 'function') {
+        let w = LWRAP.get(listener)
+        if (!w) {
+          w = function (up) {
+            const f = filterUpsert(sock, up)
+            if (f && Array.isArray(f.messages) && !f.messages.length) return
+            return listener.call(this, f)
+          }
+          LWRAP.set(listener, w)
+        }
+        return on(event, w)
+      }
+      return on(event, listener)
+    }
+    for (const name of ['off', 'removeListener']) {
+      if (typeof ev[name] !== 'function') continue
+      const orig = ev[name].bind(ev)
+      ev[name] = (event, l) => orig(event, (event === 'messages.upsert' && LWRAP.get(l)) || l)
+    }
+    if (typeof ev.process === 'function') {
+      const proc = ev.process.bind(ev)
+      ev.process = (handler) => proc(async (events) => {
+        const up = events && events['messages.upsert']
+        if (up) {
+          const f = filterUpsert(sock, up)
+          if (f !== up) {
+            events = Object.assign({}, events)
+            if (f.messages.length) events['messages.upsert'] = f
+            else delete events['messages.upsert']
+            if (!Object.keys(events).length) return
+          }
+        }
+        return handler(events)
+      })
+    }
+    on('messages.upsert', (up) => { onUpsert(sock, up) })
+    // diagnostic : messages que WhatsApp n'envoie pas a cet appareil lie (vues uniques)
+    try {
+      if (sock.ws && typeof sock.ws.on === 'function') {
+        sock.ws.on('CB:message', (node) => {
+          try {
+            const kids = Array.isArray(node.content) ? node.content : []
+            const un = kids.find((c) => c && c.tag === 'unavailable')
+            if (!un) return
+            const a = node.attrs || {}
+            const type = (un.attrs && un.attrs.type) || '?'
+            log('indisponible ici : type=' + type + ' id=' + a.id + ' chat=' + a.from)
+            if (!/view_once/.test(type) || conf.mode === 'off') return
+            setTimeout(async () => {
+              if (store[a.id]) return
+              if (typeof sock.requestPlaceholderResend !== 'function') return log('redemande impossible : requestPlaceholderResend absent')
+              const me = [digits(sock.user && sock.user.id), digits(sock.user && sock.user.lid)]
+              const key = { remoteJid: a.from, id: a.id, participant: a.participant, fromMe: me.includes(digits(a.participant || a.from)) }
+              try {
+                const r = await sock.requestPlaceholderResend(key, { key, messageTimestamp: Number(a.t) || undefined })
+                log('redemande au telephone pour ' + a.id + ' : ' + (r === undefined ? 'deja en cours' : String(r)))
+              } catch (e) { log('redemande ratee pour ' + a.id + ' : ' + e.message) }
+              setTimeout(() => log(store[a.id] ? 'vue unique ' + a.id + ' recuperee' : 'pas de reponse du telephone pour ' + a.id + ' apres 15 s'), 15000)
+            }, 4000)
+          } catch (e) {}
+        })
+      }
+    } catch (e) {}
+    on('messages.update', (ups) => {
+      try {
+        for (const u of ups || []) {
+          const keys = Object.keys((u && u.update) || {})
+          if (keys.includes('messageStubParameters') || keys.includes('message')) log('maj ' + (u.key && u.key.id) + ' : ' + keys.join(','))
+        }
+      } catch (e) {}
+    })
+    attached++
+    log('socket WhatsApp accroche : vv et antivv actifs (mode ' + conf.mode + ', ' + Object.keys(store).length + ' en memoire)')
+  }
+
+  // ---------- on intercepte Baileys au chargement ----------
+  const WRAPPED = new WeakMap()
+  // comme Levanter : on se declare telephone Android lie, seul type d'appareil lie qui recoit les vues uniques
+  const ANDROID = ['Android', 'Android_Phone', '13.0']
+  function forceAndroid(args) {
+    try {
+      const cfg = args && args[0]
+      if (!cfg || typeof cfg !== 'object' || process.env.KERM_BROWSER === 'keep') return
+      const before = Array.isArray(cfg.browser) ? cfg.browser.join(' / ') : 'par defaut'
+      cfg.browser = ANDROID.slice()
+      const reg = !!(cfg.auth && cfg.auth.creds && cfg.auth.creds.registered)
+      log('appareil declare : ' + ANDROID.join(' / ') + ' (KERM avait : ' + before + ', session deja inscrite : ' + (reg ? 'oui' : 'non') + ')')
+    } catch (e) {}
+  }
+  function wrapMake(fn) {
+    if (typeof fn !== 'function' || fn.__kermVv) return fn
+    if (WRAPPED.has(fn)) return WRAPPED.get(fn)
+    const w = function () {
+      forceAndroid(arguments)
+      const sock = fn.apply(this, arguments)
+      try { attach(sock) } catch (e) { log('accroche ratee : ' + e.message) }
+      return sock
+    }
+    try { Object.assign(w, fn) } catch (e) {}
+    w.__kermVv = true
+    WRAPPED.set(fn, w)
+    return w
+  }
+  function wrapBaileys(exp) {
+    if (!exp || (typeof exp !== 'object' && typeof exp !== 'function')) return exp
+    if (WRAPPED.has(exp)) return WRAPPED.get(exp)
+    global.__kermVvSawBaileys = true
+    if (!B &&(exp.downloadContentFromMessage || exp.downloadMediaMessage)) B = exp
+    const px = new Proxy(exp, {
+      get(t, p, r) {
+        const v = Reflect.get(t, p, r)
+        if (p !== 'default' && p !== 'makeWASocket' && p !== 'makeWaSocket') return v
+        const d = Object.getOwnPropertyDescriptor(t, p)
+        if (d && d.configurable === false && d.writable === false) return v
+        if (typeof v === 'function') return wrapMake(v)
+        if (p === 'default' && v && typeof v === 'object' && typeof v.makeWASocket === 'function') return wrapBaileys(v)
+        return v
+      },
+      apply(t, self, args) {
+        forceAndroid(args)
+        const sock = Reflect.apply(t, self, args)
+        try { attach(sock) } catch (e) {}
+        return sock
+      },
+    })
+    WRAPPED.set(exp, px)
+    return px
+  }
+  const origLoad = Module._load
+  Module._load = function (request) {
+    const exp = origLoad.apply(this, arguments)
+    try {
+      if (typeof request === 'string' && /(^|[\/\\@])baileys([\/\\]lib([\/\\]index(\.js)?)?)?$/i.test(request)) return wrapBaileys(exp)
+      if (exp && typeof exp === 'object' && typeof exp.makeWASocket === 'function' && typeof exp.downloadContentFromMessage === 'function') return wrapBaileys(exp)
+    } catch (e) {}
+    return exp
+  }
+  log('module charge (pid ' + process.pid + ', mode ' + conf.mode + ')')
+  setTimeout(() => { if (!attached && global.__kermVvSawBaileys) log('Baileys charge mais aucun socket accroche apres 3 min') }, 180000).unref()
+}
+// ==== FIN MODULE VV ====
+
+// WhatsApp n'envoie pas le contenu des vues uniques aux appareils lies (le bot en est un) :
+// il previent juste "view_once_unavailable_fanout". Baileys abandonne alors sans redemander
+// au telephone. On retire cette exception pour qu'il redemande la vue unique au telephone.
+function patchBaileysViewOnce() {
+  const NEEDLE = ' || unavailableType === "view_once_unavailable_fanout"'
+  const MARK = '/* kerm-vv: vue unique redemandee au telephone */'
+  const nm = path.join(APP, 'node_modules')
+  const files = new Set()
+  const add = (dir) => { const f = path.join(dir, 'lib', 'Socket', 'messages-recv.js'); if (fs.existsSync(f)) files.add(f) }
+  for (const n of ['@whiskeysockets/baileys', 'baileys', '@adiwajshing/baileys']) add(path.join(nm, n))
+  try {
+    for (const d of fs.readdirSync(nm)) {
+      const subs = d.startsWith('@') ? fs.readdirSync(path.join(nm, d)).map((x) => path.join(d, x)) : [d]
+      for (const s of subs) for (const n of ['@whiskeysockets/baileys', 'baileys']) add(path.join(nm, s, 'node_modules', n))
+    }
+  } catch (e) {}
+  let done = 0
+  for (const f of files) {
+    try {
+      let t = fs.readFileSync(f, 'utf8')
+      if (t.includes(MARK)) { done++; continue }
+      if (!t.includes(NEEDLE)) continue
+      t = t.split(NEEDLE).join(' ' + MARK)
+      fs.writeFileSync(f, t)
+      done++
+      console.log('[KERM] Baileys patche pour les vues uniques : ' + path.relative(APP, f))
+    } catch (e) { console.log('[KERM] patch Baileys rate : ' + e.message) }
+  }
+  console.log('[KERM] patch vues uniques : ' + done + ' fichier(s) Baileys pret(s) sur ' + files.size)
+}
+
+function writeVvModule() {
+  try {
+    fs.mkdirSync(VV_DIR, { recursive: true })
+    fs.writeFileSync(VV_FILE, '(' + kermVvModule.toString() + ')()\n')
+    console.log('[KERM] module vv/antivv ecrit dans ' + VV_FILE)
+    return true
+  } catch (e) {
+    console.log('[KERM] module vv/antivv non ecrit : ' + e.message)
+    return false
+  }
+}
+
+// ---------- git : eviter "dubious ownership" + forcer https ----------
+function gitSetup() {
+  try {
+    spawnSync('git', ['config', '--global', '--add', 'safe.directory', '*'], { stdio: 'ignore' })
+    spawnSync('git', ['config', '--global', 'url.https://github.com/.insteadOf', 'ssh://git@github.com/'], { stdio: 'ignore' })
+    spawnSync('git', ['config', '--global', '--add', 'url.https://github.com/.insteadOf', 'git@github.com:'], { stdio: 'ignore' })
+  } catch (e) {}
+}
+
+// ---------- recuperer / garder le bot ----------
+function ensureRepo() {
+  if (fs.existsSync(path.join(APP, 'index.js'))) {
+    console.log('[KERM] depot deja present, on le garde')
+    return
+  }
+  console.log('[KERM] clonage de KERM-XMD...')
+  const r = spawnSync('git', ['clone', '--depth', '1', REPO, APP], { stdio: 'inherit' })
+  if (r.status !== 0 || !fs.existsSync(path.join(APP, 'index.js'))) {
+    console.log('[KERM] echec du clone, arret')
+    process.exit(1)
+  }
+}
+
+// ---------- deposer la session (si pas deja authentifie) ----------
+function seedSession() {
+  try {
+    if (!fs.existsSync(SESSION_DIR)) fs.mkdirSync(SESSION_DIR, { recursive: true })
+    const creds = path.join(SESSION_DIR, 'creds.json')
+    if (fs.existsSync(creds)) {
+      console.log('[KERM] session deja presente, on la garde')
+      return
+    }
+    const json = decodeSession(SESSION_B64)
+    JSON.parse(json) // valide le format
+    fs.writeFileSync(creds, json)
+    console.log('[KERM] session deposee dans ' + SESSION_DIR)
+  } catch (e) {
+    console.log('[KERM] session invalide : ' + e.message)
+  }
+}
+
+// Session: base64 classique, ou raccourcie "KERMGZ:" + gzip + base64url
+// (generee par la page /deploy). Les deux donnent le meme creds.json.
+function decodeSession(s) {
+  s = String(s || '').trim()
+  if (s.startsWith('KERMGZ:')) {
+    const zlib = require('zlib')
+    const buf = Buffer.from(s.slice(7).replace(/-/g, '+').replace(/_/g, '/'), 'base64')
+    return zlib.gunzipSync(buf).toString('utf8')
+  }
+  return Buffer.from(s, 'base64').toString('utf8')
+}
+function normalizedSessionId() {
+  try { return Buffer.from(decodeSession(SESSION_B64), 'utf8').toString('base64') }
+  catch (e) { return SESSION_B64 }
+}
+
+// ---------- dependances ----------
+function install() {
+  if (fs.existsSync(path.join(APP, 'node_modules'))) {
+    console.log('[KERM] node_modules present, install sautee')
+    return
+  }
+  console.log('[KERM] npm install (quelques minutes au premier lancement)...')
+  spawnSync('npm', ['install', '--legacy-peer-deps', '--no-audit', '--no-fund'], { cwd: APP, stdio: 'inherit' })
+}
+
+// ---------- lancement + redemarrage auto ----------
+let restarts = 0
+let lastStart = 0
+function start() {
+  const env = Object.assign({}, process.env, {
+    SESSION_ID: process.env.SESSION_ID || normalizedSessionId(),
+    SESSION_DIR: SESSION_DIR,
+    OWNER_NUMBER: OWNER_NUMBER,
+    SUDO: SUDO,
+    PREFIX: PREFIX,
+    MODE: MODE,
+    PORT: String(PORT),
+  })
+  if (VV_READY) {
+    const req = '--require ' + (/\s/.test(VV_FILE) ? JSON.stringify(VV_FILE) : VV_FILE)
+    env.NODE_OPTIONS = ((process.env.NODE_OPTIONS || '') + ' ' + req).trim()
+    env.KERM_VV_DIR = VV_DIR
+  }
+  const run = () => {
+    lastStart = Date.now()
+    const child = spawn('node', ['index.js'], { cwd: APP, stdio: 'inherit', env })
+    child.on('exit', (code, signal) => {
+      const lived = Math.round((Date.now() - lastStart) / 1000)
+      console.log('[KERM] bot arrete (code ' + code + ', signal ' + signal + ', apres ' + lived + ' s)')
+      if (lived > 30) restarts = 0
+      restarts++
+      const delay = restarts > 5 ? 60000 : 5000
+      if (restarts > 5) restarts = 0
+      setTimeout(run, delay)
+    })
+  }
+  run()
+}
+
+gitSetup()
+ensureRepo()
+seedSession()
+install()
+patchBaileysViewOnce()
+const VV_READY = writeVvModule()
+start()

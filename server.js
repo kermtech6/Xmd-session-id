@@ -349,6 +349,21 @@ app.get("/pair", (req, res) => {
   res.sendFile(path.join(__dirname, "pair.html"));
 });
 
+// Deploy page — generate index.js for VPS / Pterodactyl panel.
+// The session is injected in the visitor's browser only; it is never
+// sent to or logged by this server.
+app.get("/deploy", (req, res) => {
+  res.sendFile(path.join(__dirname, "deploy.html"));
+});
+
+// Launcher template downloaded by the deploy page (no session inside,
+// placeholder only). Served as text so browsers never execute it.
+app.get("/deploy-template.txt", (req, res) => {
+  res.type("text/plain; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.sendFile(path.join(__dirname, "deploy-template.txt"));
+});
+
 app.get("/qr", async (req, res) => {
   try {
     if (!globalQr) {

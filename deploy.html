@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KERM XMD — Deploy on VPS / Panel</title>
+<meta name="description" content="Generate your KERM XMD index.js for VPS or Pterodactyl panel, with your session injected locally in your browser.">
+<style>
+:root{--bg:#0b0d0f;--card:#14171a;--card2:#191d21;--border:#262b31;--text:#f2f4f6;--dim:#9aa3ad;--faint:#6b7480;--accent:#8b5cf6;--accent2:#a78bfa;--green:#25d366;--red:#f87171;--radius:14px}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;background:radial-gradient(900px 480px at 50% -10%,#1b1430 0%,var(--bg) 55%);color:var(--text);min-height:100vh;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+.shell{max-width:920px;margin:0 auto;padding:28px 20px 70px}
+.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:44px}
+.brand{font-weight:800;font-size:1.05rem;letter-spacing:-.02em}
+.brand span{color:var(--accent2)}
+.nav{display:flex;gap:8px}
+.nav a{padding:8px 14px;border:1px solid var(--border);border-radius:999px;font-size:.86rem;color:var(--dim);background:rgba(20,23,26,.7)}
+.nav a:hover{color:var(--text);border-color:#39414b}
+h1{font-size:clamp(1.9rem,5vw,2.7rem);letter-spacing:-.035em;line-height:1.08;margin-bottom:12px}
+.sub{color:var(--dim);font-size:1.02rem;line-height:1.55;max-width:640px;margin-bottom:34px}
+.step{font-size:.78rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:30px 0 12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:640px){.grid{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--border);border-radius:var(--radius);padding:22px;cursor:pointer;transition:border-color .15s,transform .15s;text-align:left;color:var(--text);width:100%;font:inherit}
+.card:hover{border-color:#3a424d;transform:translateY(-1px)}
+.card.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 12px 34px -18px rgba(139,92,246,.65)}
+.card .ic{font-size:1.5rem;margin-bottom:12px}
+.card h2{font-size:1.08rem;letter-spacing:-.02em;margin-bottom:6px}
+.card p{color:var(--dim);font-size:.9rem;line-height:1.5}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:22px}
+textarea{width:100%;min-height:110px;resize:vertical;background:#0d0f12;border:1px solid var(--border);border-radius:10px;color:var(--text);padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8rem;line-height:1.5}
+textarea:focus{outline:none;border-color:var(--accent)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:12px 20px;border-radius:10px;border:1px solid var(--border);background:var(--card2);color:var(--text);font:inherit;font-weight:600;font-size:.93rem;cursor:pointer}
+.btn:hover{border-color:#3a424d}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:#7c4dff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.warn{margin-top:16px;padding:14px 16px;border:1px solid rgba(248,113,113,.35);background:rgba(248,113,113,.08);border-radius:10px;color:#fca5a5;font-size:.9rem;line-height:1.55}
+.info{margin-top:14px;color:var(--dim);font-size:.9rem;line-height:1.6}
+.info b{color:var(--text)}
+.status{margin-top:14px;font-size:.9rem;color:var(--dim);min-height:1.3em}
+.status.ok{color:var(--green)} .status.err{color:var(--red)}
+label.check{display:flex;gap:9px;align-items:center;color:var(--dim);font-size:.9rem;cursor:pointer}
+ol{margin:6px 0 0 20px;color:var(--dim);line-height:1.75;font-size:.94rem}
+code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding:1px 7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85em;color:var(--accent2)}
+.foot{margin-top:44px;color:var(--faint);font-size:.85rem;text-align:center}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <a class="brand" href="/">KERM <span>XMD</span></a>
+    <nav class="nav">
+      <a href="/scan">QR scan</a>
+      <a href="/pair">Pair code</a>
+      <a href="/deploy">Deploy</a>
+    </nav>
+  </header>
+
+  <h1>Deploy KERM XMD<br>on your VPS or panel</h1>
+  <p class="sub">Get your session first, then generate a ready-to-run <code>index.js</code> with your session already inside. Everything happens in your browser — your session is never sent to this server.</p>
+  <div class="grid" style="margin-bottom:8px">
+    <div class="panel"><b>What you need</b><ol>
+      <li>Your SESSION_ID — <a href="/scan" style="color:var(--accent2)">scan QR</a> or <a href="/pair" style="color:var(--accent2)">pair code</a> (about a minute)</li>
+      <li>A VPS or a Pterodactyl panel server (Node.js)</li>
+      <li>Nothing else — the file clones and installs KERM XMD itself</li>
+    </ol></div>
+    <div class="panel"><b>How it works</b><ol>
+      <li>Pick a host below</li>
+      <li>Paste your session — injected locally, never uploaded</li>
+      <li>Copy or download <code>index.js</code> and start it</li>
+    </ol></div>
+  </div>
+
+  <div class="step">1 · Choose where you deploy</div>
+  <div class="grid">
+    <button class="card sel" id="card-vps" type="button">
+      <div class="ic">🖥️</div>
+      <h2>VPS</h2>
+      <p>Your own Linux server. Upload <code>index.js</code>, run <code>node index.js</code> — it clones KERM XMD, installs and starts the bot.</p>
+    </button>
+    <button class="card" id="card-panel" type="button">
+      <div class="ic">🧩</div>
+      <h2>Panel (Pterodactyl)</h2>
+      <p>Hosting panel / KermHosting server. Paste or upload <code>index.js</code> as the startup file and press Start.</p>
+    </button>
+  </div>
+
+  <div class="step">2 · Paste your session</div>
+  <div class="panel">
+    <textarea id="session" placeholder="Paste your SESSION_ID here (from the QR scan or pair code page)…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="shorten" checked> Shorten the session inside the file (gzip, still fully compatible)</label>
+    </div>
+    <div class="status" id="status"></div>
+    <div class="warn">🔒 Keep this file private. The generated <code>index.js</code> contains your WhatsApp session — anyone who gets it can access your account. Never share it, never commit it to a public repo.</div>
+  </div>
+
+  <div class="step">3 · Get your file</div>
+  <div class="panel">
+    <div class="row" style="margin-top:0">
+      <button class="btn primary" id="btn-copy" type="button">📋 Copy the full code</button>
+      <button class="btn" id="btn-download" type="button">⬇️ Download index.js</button>
+      <button class="btn" id="btn-plain" type="button">Download without session</button>
+    </div>
+    <p class="info" id="howto"></p>
+    <ol id="steps"></ol>
+  </div>
+
+  <p class="foot">No session yet? <a href="/scan" style="color:var(--accent2)">Scan the QR</a> or <a href="/pair" style="color:var(--accent2)">use a pair code</a> first.</p>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let mode = "vps";
+let templateCache = null;
+
+const HOWTO = {
+  vps: {
+    text: "<b>On your VPS:</b> put <code>index.js</code> in an empty folder, then run it. It clones KERM XMD, installs dependencies and keeps the bot running with auto-restart.",
+    steps: ["Install Node.js 20+ and git on the VPS", "Upload <code>index.js</code> to a new folder", "Run <code>node index.js</code> (or with pm2: <code>pm2 start index.js</code>)", "The bot connects with your session — done"]
+  },
+  panel: {
+    text: "<b>On your panel:</b> create a Node.js server, replace the startup file with this <code>index.js</code> (paste the copied code, or upload the file), then press Start.",
+    steps: ["Create a Node.js server on the panel", "Open the file manager and replace <code>index.js</code> with the generated code", "Set the startup file to <code>index.js</code> if the panel asks", "Press Start — the bot connects with your session"]
+  }
+};
+
+function renderHowto() {
+  $("howto").innerHTML = HOWTO[mode].text;
+  $("steps").innerHTML = HOWTO[mode].steps.map(s => "<li>" + s + "</li>").join("");
+  $("card-vps").classList.toggle("sel", mode === "vps");
+  $("card-panel").classList.toggle("sel", mode === "panel");
+}
+$("card-vps").addEventListener("click", () => { mode = "vps"; renderHowto(); });
+$("card-panel").addEventListener("click", () => { mode = "panel"; renderHowto(); });
+renderHowto();
+
+function setStatus(msg, cls) {
+  const el = $("status");
+  el.textContent = msg || "";
+  el.className = "status" + (cls ? " " + cls : "");
+}
+
+async function getTemplate() {
+  if (templateCache) return templateCache;
+  const r = await fetch("/deploy-template.txt", { cache: "no-store" });
+  if (!r.ok) throw new Error("template unavailable");
+  templateCache = await r.text();
+  return templateCache;
+}
+
+// Validate the pasted session locally: base64 of creds.json with me.id.
+function decodeSession(raw) {
+  const s = String(raw || "").trim().replace(/\s+/g, "");
+  if (!s) return null;
+  const json = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  const creds = JSON.parse(json);
+  if (!creds || !creds.me || !creds.me.id) throw new Error("no me.id");
+  return { b64: s, json };
+}
+
+async function shortenSession(json) {
+  // gzip + base64url with a KERMGZ: prefix. The generated index.js
+  // decompresses it back to the exact same creds.json, and passes the
+  // classic base64 SESSION_ID to the bot — fully compatible.
+  if (typeof CompressionStream === "undefined") return null;
+  const stream = new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"));
+  const buf = await new Response(stream).arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return "KERMGZ:" + btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function buildCode(withSession) {
+  const tpl = await getTemplate();
+  if (!withSession) return { code: tpl, note: "without session — replace TA SESSION ICI with your SESSION_ID later" };
+  const raw = $("session").value;
+  let decoded;
+  try {
+    decoded = decodeSession(raw);
+  } catch (e) {
+    throw new Error("That does not look like a valid session. Paste the full SESSION_ID you received on WhatsApp.");
+  }
+  if (!decoded) throw new Error("Paste your session first — or use “Download without session”.");
+  let injected = decoded.b64;
+  let note = "session injected (" + decoded.b64.length + " chars)";
+  if ($("shorten").checked) {
+    const short = await shortenSession(decoded.json).catch(() => null);
+    if (short && short.length < decoded.b64.length) {
+      injected = short;
+      note = "session shortened: " + decoded.b64.length + " → " + short.length + " chars, same account, fully compatible";
+    }
+  }
+  if (!tpl.includes("TA SESSION ICI")) throw new Error("template marker missing");
+  return { code: tpl.split("TA SESSION ICI").join(injected), note };
+}
+
+function download(code) {
+  const blob = new Blob([code], { type: "text/javascript" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "index.js";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+
+async function guard(fn) {
+  try { setStatus("Preparing your index.js…"); await fn(); }
+  catch (e) { setStatus(e.message || String(e), "err"); }
+}
+
+$("btn-copy").addEventListener("click", () => guard(async () => {
+  const { code, note } = await buildCode(true);
+  await navigator.clipboard.writeText(code);
+  setStatus("✅ Full code copied — " + note + ". Paste it as index.js on your " + (mode === "vps" ? "VPS" : "panel") + ".", "ok");
+}));
+
+$("btn-download").addEventListener("click", () => guard(async () => {
+  const { code, note } = await buildCode(true);
+  download(code);
+  setStatus("✅ index.js downloaded — " + note + ".", "ok");
+}));
+
+$("btn-plain").addEventListener("click", () => guard(async () => {
+  const { code, note } = await buildCode(false);
+  download(code);
+  setStatus("✅ index.js downloaded " + note + ".", "ok");
+}));
+</script>
+</body>
+</html>
