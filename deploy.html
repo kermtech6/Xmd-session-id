@@ -76,17 +76,26 @@ code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding
 .hidden{display:none}
 .foot{margin-top:44px;color:var(--faint);font-size:.85rem;text-align:center;line-height:1.7}
 
-/* Stability: no layout shift, no moving background (Kerm feedback). */
+/* Stability kept (no layout shift); background animations restored at Kerm's request, transform/opacity only. */
 html,body{overflow-x:clip;overscroll-behavior-y:none;scrollbar-gutter:stable}
 body{min-height:100svh}
-.orb,.reveal,.step,.code-char,.scan-line,.eyebrow::before,.brand-mark .link-line{animation:none!important;opacity:1!important;transform:none!important}
-.backdrop{position:fixed;inset:0;overflow:clip;pointer-events:none}
 img,svg,video,canvas{max-width:100%}
 .status{min-height:2.8em;line-height:1.4}
+.backdrop{position:fixed;inset:0;overflow:clip;pointer-events:none;z-index:0}
+.shell{position:relative;z-index:1}
+.orb{position:absolute;border-radius:50%;filter:blur(80px);opacity:.32;will-change:transform,opacity;animation:float 22s ease-in-out infinite}
+.orb-1{width:420px;height:420px;background:#3b2a6e;top:-150px;left:-110px}
+.orb-2{width:320px;height:320px;background:#123c26;bottom:-110px;right:-90px;animation-duration:26s;animation-delay:-7s}
+.orb-3{width:240px;height:240px;background:#2a1a52;top:42%;left:62%;animation-duration:20s;animation-delay:-12s}
+@keyframes float{0%,100%{transform:translate(0,0) scale(1);opacity:.3}33%{transform:translate(30px,-25px) scale(1.06);opacity:.38}66%{transform:translate(-20px,20px) scale(.96);opacity:.26}}
+.brand-mark .link-line{animation:dash 3s ease-in-out infinite}
+@keyframes dash{0%,100%{opacity:.35}50%{opacity:.9}}
+@media(prefers-reduced-motion:reduce){.orb,.brand-mark .link-line{animation:none!important}}
 @media(hover:none){.card:hover,.choice:hover,.btn:hover,.gh-link:hover,.back-link:hover,.bot-links a:hover{transform:none!important}.choice:hover .choice-icon,.choice:hover .go svg{transform:none!important}}
 </style>
 </head>
 <body>
+<div class="backdrop" aria-hidden="true"><div class="orb orb-1"></div><div class="orb orb-2"></div><div class="orb orb-3"></div></div>
 <div class="shell">
   <header class="top">
     <a class="brand" href="/">

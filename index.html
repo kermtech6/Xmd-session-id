@@ -49,7 +49,7 @@ body {
 .orb {
   position: absolute; border-radius: 50%;
   filter: blur(70px); opacity: .35;
-  animation: float 18s ease-in-out infinite;
+  animation: float 18s ease-in-out infinite; will-change: transform, opacity;
 }
 .orb-1 { width: 420px; height: 420px; background: #14351f; top: -140px; left: -100px; animation-duration: 22s; }
 .orb-2 { width: 320px; height: 320px; background: #123c26; bottom: -100px; right: -80px; animation-duration: 26s; animation-delay: -6s; }
@@ -111,7 +111,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   stroke-dasharray: 20; stroke-dashoffset: 0;
   animation: dash 3s linear infinite;
 }
-@keyframes dash { to { stroke-dashoffset: -40; } }
+@keyframes dash { 0%,100% { opacity:.45; } 50% { opacity:1; } }
 
 .gh-link {
   display: flex; align-items: center; gap: 7px;
@@ -133,11 +133,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
   box-shadow: 0 0 0 0 rgba(37,211,102,.5); animation: pulse-dot 2s infinite;
 }
-@keyframes pulse-dot {
-  0% { box-shadow: 0 0 0 0 rgba(37,211,102,.5); }
-  70% { box-shadow: 0 0 0 6px rgba(37,211,102,0); }
-  100% { box-shadow: 0 0 0 0 rgba(37,211,102,0); }
-}
+@keyframes pulse-dot { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:.55; transform:scale(1.35); } }
 .hero h1 { font-family: 'Sora', sans-serif; font-weight: 700; letter-spacing: -.01em; font-size: clamp(1.7rem, 4.2vw, 2.5rem); margin: 14px 0 12px; }
 .hero p.lede { color: var(--text-dim); font-size: .97rem; line-height: 1.6; max-width: 480px; margin: 0 auto; }
 
@@ -228,10 +224,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   .reveal, .orb, .brand-mark .link-line, .eyebrow::before { animation: none !important; opacity: 1 !important; }
 }
 
-/* Stability: no layout shift, no moving background (Kerm feedback). */
+/* Stability kept (no layout shift); background animations restored at Kerm's request, transform/opacity only. */
 html,body{overflow-x:clip;overscroll-behavior-y:none;scrollbar-gutter:stable}
 body{min-height:100svh}
-.orb,.reveal,.step,.code-char,.scan-line,.eyebrow::before,.brand-mark .link-line{animation:none!important;opacity:1!important;transform:none!important}
 .backdrop{position:fixed;inset:0;overflow:clip;pointer-events:none}
 img,svg,video,canvas{max-width:100%}
 .status{min-height:44px}
