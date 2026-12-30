@@ -157,7 +157,8 @@ code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding
       </div>
       <div class="field">
         <label for="prefix">Prefix <small>— default .</small></label>
-        <input type="text" id="prefix" value="." maxlength="3" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="prefix-help">
+        <input type="text" id="prefix" value="." maxlength="4" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="prefix-help">
+        <label class="check" style="margin-top:10px"><input type="checkbox" id="prefix-none"> No prefix (none) — type commands directly, e.g. <code>menu</code></label>
       </div>
       <div class="field">
         <label for="sudo">Sudo number <small>— your number by default, editable</small></label>
@@ -187,14 +188,11 @@ code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding
   <!-- Panel only: generated index.js -->
   <div class="panel hidden" id="file-box">
     <div class="row" style="margin-top:0">
-      <button class="btn primary" id="btn-copy" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11.5" height="11.5" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></svg>Copy the full code</button>
+      <button class="btn primary" id="btn-copy" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11.5" height="11.5" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></svg><span id="btn-copy-label">Copy the full code</span></button>
       <button class="btn" id="btn-download" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17"/></svg>Download index.js</button>
       <button class="btn" id="btn-plain" type="button">Download without session</button>
     </div>
-    <div class="field hidden" id="code-field" style="margin-top:16px">
-      <label for="code-out">Your generated index.js <small>— if Copy is blocked, long-press inside, Select All, then Copy</small></label>
-      <textarea id="code-out" readonly autocomplete="off" autocapitalize="off" spellcheck="false" style="min-height:140px"></textarea>
-    </div>
+    <textarea id="code-out" readonly aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" style="position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0"></textarea>
     <p class="info"><b>On your panel:</b> create a Node.js server, replace the startup file with this <code>index.js</code> (paste the copied code, or upload the file), then press Start.</p>
     <ol>
       <li>Create a Node.js server on the panel</li>
@@ -360,8 +358,11 @@ function prefillSudo() {
 }
 function panelSettings() {
   const mode = $("mode-private").checked ? "private" : "public";
-  const prefix = $("prefix").value.trim() || ".";
-  if (/[\s'"\\`]/.test(prefix)) throw new Error("Prefix cannot contain spaces or quotes. Example: . or !");
+  // No prefix: inject "null" — the bot maps null/none/false to an empty
+  // prefix, while an empty PREFIX would fall back to "." in its config.
+  let prefix = $("prefix").value.trim() || ".";
+  if ($("prefix-none").checked || ["none", "null", "false"].includes(prefix.toLowerCase())) prefix = "null";
+  else if (/[\s'"\\`]/.test(prefix)) throw new Error("Prefix cannot contain spaces or quotes. Example: . or ! — or tick “No prefix”");
   const sudo = $("sudo").value.split(/[,;]+/).map(n => n.replace(/\D/g, "")).filter(Boolean).join(",");
   if (sudo && sudo.split(",").some(n => n.length < 7 || n.length > 15)) {
     throw new Error("Sudo number looks invalid. Use the full international format, digits only.");
@@ -385,7 +386,7 @@ function applySettings(tpl, s) {
 async function buildCode(withSession) {
   const tpl = await getTemplate();
   const settings = panelSettings();
-  const settingsNote = "mode " + settings.mode + ", prefix " + settings.prefix + (settings.sudo ? ", sudo set" : ", no sudo");
+  const settingsNote = "mode " + settings.mode + ", prefix " + (settings.prefix === "null" ? "none" : settings.prefix) + (settings.sudo ? ", sudo set" : ", no sudo");
   if (!withSession) {
     return { code: applySettings(tpl, settings), note: "without session (" + settingsNote + ") — replace TA SESSION ICI with your SESSION_ID later" };
   }
@@ -433,13 +434,13 @@ let prepareSeq = 0;
 function currentKey() {
   return [$("session").value, $("shorten").checked ? "1" : "0",
     $("mode-private").checked ? "private" : "public",
-    $("prefix").value, $("sudo").value].join("|");
+    $("prefix").value, $("prefix-none").checked ? "none" : "", $("sudo").value].join("|");
 }
 
 async function prepare() {
   prefillSudo();
   const key = currentKey();
-  if (!$("session").value.trim()) { prepared = null; $("code-field").classList.add("hidden"); return; }
+  if (!$("session").value.trim()) { prepared = null; return; }
   if (prepared && prepared.key === key) return;
   const seq = ++prepareSeq;
   setStatus("Preparing your index.js…");
@@ -448,7 +449,6 @@ async function prepare() {
     if (seq !== prepareSeq || currentKey() !== key) return; // stale
     prepared = { code, note, key };
     $("code-out").value = code;
-    $("code-field").classList.remove("hidden");
     setStatus("Ready — " + note + ". Tap “Copy the full code”.", "ok");
   } catch (e) {
     if (seq !== prepareSeq) return;
@@ -472,6 +472,10 @@ for (const id of ["mode-public", "mode-private"]) {
   });
 }
 $("prefix").addEventListener("input", schedulePrepare);
+$("prefix-none").addEventListener("change", () => {
+  $("prefix").disabled = $("prefix-none").checked;
+  prepare();
+});
 $("sudo").addEventListener("input", () => { sudoTouched = true; schedulePrepare(); });
 
 $("btn-show").addEventListener("click", () => {
@@ -482,37 +486,37 @@ $("btn-show").addEventListener("click", () => {
 });
 
 // Synchronous copy: no await before execCommand / clipboard.writeText.
+// The textarea is a purely technical, invisible copy target — no visible
+// code zone. On failure the user is sent to Download.
+function copiedFeedback() {
+  setStatus("Copied — " + prepared.note + ". Paste it as index.js on your panel.", "ok");
+  const label = $("btn-copy-label");
+  label.textContent = "Copied";
+  setTimeout(() => { label.textContent = "Copy the full code"; }, 2500);
+}
 $("btn-copy").addEventListener("click", () => {
   if (!prepared || prepared.key !== currentKey()) {
     prepare().then(() => {
-      if (prepared) {
-        const ta = $("code-out");
-        ta.focus(); ta.select(); ta.setSelectionRange(0, ta.value.length);
-        setStatus("Ready — tap “Copy the full code” again, or long-press the selected code and tap Copy.", "ok");
-      }
+      if (prepared) setStatus("Ready — tap \u201cCopy the full code\u201d again.", "ok");
     });
     return;
   }
   const ta = $("code-out");
   ta.value = prepared.code;
-  $("code-field").classList.remove("hidden");
-  ta.focus();
+  ta.focus({ preventScroll: true });
   ta.select();
   ta.setSelectionRange(0, ta.value.length);
   let ok = false;
   try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
-  if (ok) {
-    setStatus("Full code copied — " + prepared.note + ". Paste it as index.js on your panel.", "ok");
-    return;
-  }
-  // Still inside the tap: try the async clipboard without awaiting first.
+  ta.blur();
+  if (ok) { copiedFeedback(); return; }
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(prepared.code).then(
-      () => setStatus("Full code copied — " + prepared.note + ". Paste it as index.js on your panel.", "ok"),
-      () => setStatus("Copy is blocked here. The code below is selected: long-press it, then tap Copy. Or use “Download index.js”.", "err")
+      copiedFeedback,
+      () => setStatus("Copy is blocked by your browser. Use \u201cDownload index.js\u201d below, then upload that file on your panel.", "err")
     );
   } else {
-    setStatus("Copy is blocked here. The code below is selected: long-press it, then tap Copy. Or use “Download index.js”.", "err");
+    setStatus("Copy is blocked by your browser. Use \u201cDownload index.js\u201d below, then upload that file on your panel.", "err");
   }
 });
 
