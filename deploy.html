@@ -265,12 +265,24 @@ for (const id of ["koyeb", "railway", "vps", "panel", "heroku"]) {
   $("card-" + id).addEventListener("click", () => { platform = id; render(); });
 }
 render();
+// Preload the panel template now so Copy/Download never wait on the network
+// (keeps the iOS tap activation alive for the clipboard fallback).
+getTemplate().catch(() => {});
+
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms))
+  ]);
+}
 
 async function getTemplate() {
   if (templateCache) return templateCache;
-  const r = await fetch("/deploy-template.txt", { cache: "no-store" });
-  if (!r.ok) throw new Error("template unavailable");
-  templateCache = await r.text();
+  const r = await withTimeout(fetch("/deploy-template.txt", { cache: "no-store" }), 10000)
+    .catch(() => { throw new Error("Could not load the panel file. Check your connection and tap again."); });
+  if (!r.ok) throw new Error("Could not load the panel file. Check your connection and tap again.");
+  templateCache = await withTimeout(r.text(), 10000)
+    .catch(() => { throw new Error("Could not load the panel file. Check your connection and tap again."); });
   return templateCache;
 }
 
@@ -289,8 +301,10 @@ async function shortenSession(json) {
   // decompresses it back to the exact same creds.json, and passes the
   // classic base64 SESSION_ID to the bot — fully compatible.
   if (typeof CompressionStream === "undefined") return null;
+  // iOS Safari can leave CompressionStream pending forever: cap it and
+  // fall back to the raw session instead of hanging on "Preparing…".
   const stream = new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"));
-  const buf = await new Response(stream).arrayBuffer();
+  const buf = await withTimeout(new Response(stream).arrayBuffer(), 2500);
   const bytes = new Uint8Array(buf);
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -318,6 +332,8 @@ async function buildCode(withSession) {
     if (short && short.length < decoded.b64.length) {
       injected = short;
       note = "session shortened: " + decoded.b64.length + " → " + short.length + " chars, same account, fully compatible";
+    } else {
+      note = "session injected as-is (" + decoded.b64.length + " chars, shortening unavailable on this browser)";
     }
   }
   if (!tpl.includes("TA SESSION ICI")) throw new Error("template marker missing");
