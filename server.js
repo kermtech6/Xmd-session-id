@@ -82,6 +82,23 @@ let httpReady = false;
 let delivery = { state: "idle", attempts: 0, error: null };
 let delivering = false;
 let deliveredFor = null;
+// Diagnostics exposed by /health + /api/status (no secrets): which WA
+// version this socket registered with, last disconnect code, and the
+// last pairing error (e.g. passkey required, rate-overlimit). When
+// pairing "does not give a code" these say whether WhatsApp refused,
+// timed out, or the socket never became ready.
+let waVersionUsed = null;
+let lastCloseCode = null;
+let lastPairError = null;
+
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(label + " timeout (" + Math.round(ms / 1000) + "s)")), ms)
+    )
+  ]);
+}
 
 function maskJid(jid) {
   const digits = String(jid || "").replace(/\D/g, "");
@@ -118,33 +135,55 @@ function rateLimited(req, key, max, windowMs) {
 }
 
 async function resolveWaVersion() {
+  // Hard-capped and isLatest-checked: the fetch helpers never throw,
+  // on failure they return the bundled stale version with
+  // isLatest=false. Checking only .version silently registered a
+  // too-old client (WhatsApp refuses those, 405 client_too_old, and
+  // QR/pair linking never completes). An uncapped fetch could also
+  // hang startSession forever: no socket, no QR, no pair code.
+  // Keep the highest revision among the candidates.
+  const candidates = [];
+  let waLatest = false;
   try {
     if (typeof fetchLatestWaWebVersion === "function") {
-      const live = await fetchLatestWaWebVersion({});
+      const live = await withTimeout(fetchLatestWaWebVersion({}), 8000, "wa web version fetch");
       if (live?.version) {
+        candidates.push(live.version);
+        waLatest = live.isLatest !== false;
         console.log(
           "WA Web version:",
           live.version.join("."),
-          live.isLatest === false ? "(parsed)" : ""
+          waLatest ? "(latest)" : "(stale/failed: " + ((live.error && live.error.message) || live.error || "isLatest=false") + ")"
         );
-        return live.version;
       }
     }
   } catch (e) {
     console.warn("fetchLatestWaWebVersion failed:", e.message);
   }
-  try {
-    const latest = await fetchLatestBaileysVersion();
-    console.log(
-      "WA Baileys version:",
-      latest.version.join("."),
-      latest.isLatest ? "(latest)" : "(fallback)"
-    );
-    return latest.version;
-  } catch (e) {
-    console.warn("fetchLatestBaileysVersion failed:", e.message);
-    return undefined;
+  if (!waLatest) {
+    try {
+      const latest = await withTimeout(fetchLatestBaileysVersion(), 8000, "wa baileys version fetch");
+      if (latest?.version) {
+        candidates.push(latest.version);
+        console.log(
+          "WA Baileys version:",
+          latest.version.join("."),
+          latest.isLatest === false
+            ? "(stale/failed: " + ((latest.error && latest.error.message) || latest.error || "isLatest=false") + ")"
+            : "(latest)"
+        );
+      }
+    } catch (e) {
+      console.warn("fetchLatestBaileysVersion failed:", e.message);
+    }
   }
+  let best;
+  for (const cand of candidates) {
+    if (!best || Number(cand[2] || 0) > Number(best[2] || 0)) best = cand;
+  }
+  waVersionUsed = best ? best.join(".") : null;
+  if (!best) console.warn("WA version: both fetches failed, using bundled version");
+  return best;
 }
 
 function clearSessionFiles() {
@@ -329,7 +368,9 @@ app.get("/health", (req, res) => {
     ok: true,
     http: httpReady,
     whatsapp: !!sock?.user,
-    qr: !!globalQr
+    qr: !!globalQr,
+    waVersion: waVersionUsed,
+    lastCloseCode
   });
 });
 
@@ -384,7 +425,10 @@ app.get("/api/status", (req, res) => {
     pairing: !!pairingPhone,
     delivery: delivery.state,
     deliveryAttempts: delivery.attempts,
-    deliveryError: delivery.error
+    deliveryError: delivery.error,
+    waVersion: waVersionUsed,
+    lastCloseCode,
+    pairError: lastPairError
   });
 });
 
@@ -406,6 +450,40 @@ app.post("/api/resend-session", async (req, res) => {
   return res.json({ ok: true, delivery: "sending" });
 });
 
+// One pairing-code request on a READY socket. WhatsApp only answers
+// requestPairingCode after the handshake (first QR update); asking
+// 1.5s after socket creation, or on a socket mid-restart, made the
+// request hang forever and the page never gave a code (Kerm test).
+// Wait for the QR, cap the request, surface the real WhatsApp error
+// (rate-overlimit, bad-request...) instead of hanging.
+async function requestPairingCodeOnce(phone) {
+  const deadline = Date.now() + 25_000;
+  while (Date.now() < deadline) {
+    if (sock?.user) throw new Error("Already connected, reset first");
+    if (sock && globalQr) break;
+    if (!sock && !starting) startSession().catch(console.error);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  if (!sock || !globalQr) {
+    throw new Error(
+      "WhatsApp connection not ready (no handshake/QR yet" +
+        (lastCloseCode ? ", last close " + lastCloseCode : "") +
+        "), try again in a few seconds"
+    );
+  }
+  if (typeof sock.requestPairingCode !== "function") {
+    throw new Error("Connection not ready");
+  }
+  const socket = sock;
+  const code = await withTimeout(
+    socket.requestPairingCode(phone),
+    25_000,
+    "pairing code - WhatsApp did not answer"
+  );
+  if (!code) throw new Error("WhatsApp returned an empty pairing code");
+  return code;
+}
+
 app.post("/api/pairing-code", async (req, res) => {
   try {
     if (rateLimited(req, "pair", 5, 60_000)) {
@@ -418,19 +496,42 @@ app.post("/api/pairing-code", async (req, res) => {
     if (!phone || phone.length < 10 || phone.length > 15) {
       return res.json({ error: "Invalid number (e.g. 237651234567)" });
     }
-    if (!sock) {
-      return res.json({ error: "Connection not ready yet, try again in a few seconds" });
-    }
-    await new Promise((r) => setTimeout(r, 1500));
-    if (typeof sock.requestPairingCode !== "function") {
-      return res.json({ error: "Connection not ready" });
-    }
     pairingPhone = phone + "@s.whatsapp.net";
-    const code = await sock.requestPairingCode(phone);
+    lastPairError = null;
+    let code;
+    try {
+      code = await requestPairingCodeOnce(phone);
+    } catch (firstError) {
+      // One retry on a completely fresh socket + auth: a hung or
+      // refused request can leave creds.me poisoned for this number,
+      // and a socket mid-restart never answers. Fresh creds, fresh
+      // handshake, then ask again.
+      // An explicit WhatsApp refusal (rate-overlimit, bad-request)
+      // must not be retried at once: that only deepens the limit.
+      if (/rate|bad-request|not-authorized|forbidden/i.test(String(firstError.message || ""))) {
+        throw firstError;
+      }
+      console.error("[PAIR] first attempt failed:", firstError.message, "- retrying on fresh socket");
+      lastPairError = String(firstError.message || firstError);
+      stopSocket();
+      clearSessionFiles();
+      globalQr = null;
+      scheduleRestart(1000);
+      code = await requestPairingCodeOnce(phone);
+    }
+    lastPairError = null;
     const formatted = String(code).match(/.{1,4}/g)?.join("-") || code;
+    console.log("[PAIR] code issued for", maskJid(pairingPhone));
     return res.json({ success: true, code: formatted });
   } catch (e) {
-    return res.json({ error: String(e.message || e) });
+    pairingPhone = null;
+    lastPairError = String(e.message || e);
+    console.error("[PAIR] failed:", lastPairError);
+    return res.json({
+      error:
+        lastPairError +
+        ". If WhatsApp keeps refusing, wait a few minutes (too many attempts) and check Linked Devices is not full."
+    });
   }
 });
 
@@ -445,6 +546,7 @@ app.post("/api/reset", async (req, res) => {
     globalSession = null;
     pairingPhone = null;
     deliveredFor = null;
+    lastPairError = null;
     delivery = { state: "idle", attempts: 0, error: null };
     scheduleRestart(1000);
     res.json({ ok: true });
@@ -454,7 +556,13 @@ app.post("/api/reset", async (req, res) => {
 });
 
 async function startSession() {
-  if (starting) return;
+  if (starting) {
+    // A start is already in flight (version fetch is capped, so it
+    // finishes); retry shortly instead of dropping this restart and
+    // leaving the generator with no socket at all.
+    scheduleRestart(3000);
+    return;
+  }
   starting = true;
 
   try {
@@ -485,6 +593,15 @@ async function startSession() {
     sock.ev.on("connection.update", async (update) => {
       const { connection, qr: qrData, lastDisconnect } = update;
 
+      if (update.passkeyRequired) {
+        // Some accounts now demand a passkey to link a companion;
+        // Baileys cannot complete that handshake. Say so plainly in
+        // /api/status instead of leaving the user on a dead QR/code.
+        lastPairError =
+          "WhatsApp asks for a passkey to link this account; pairing cannot complete here right now. Try again later or link from WhatsApp Web first.";
+        console.error("[PAIR] passkey required by WhatsApp for this account");
+      }
+
       if (qrData) {
         globalQr = qrData;
         console.log("QR ready — open", PUBLIC_URL);
@@ -501,6 +618,7 @@ async function startSession() {
             : lastDisconnect?.error?.output?.statusCode;
 
         const loggedOut = statusCode === DisconnectReason.loggedOut;
+        lastCloseCode = statusCode || null;
         console.log("Connection closed, code:", statusCode);
 
         stopSocket();
