@@ -193,6 +193,15 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
 @media (prefers-reduced-motion: reduce) {
   .reveal, .step, .code-char, .orb, .eyebrow::before, .brand-mark .link-line, .spin { animation: none !important; opacity: 1 !important; }
 }
+
+/* Stability: no layout shift, no moving background (Kerm feedback). */
+html,body{overflow-x:clip;overscroll-behavior-y:none;scrollbar-gutter:stable}
+body{min-height:100svh}
+.orb,.reveal,.step,.code-char,.scan-line,.eyebrow::before,.brand-mark .link-line{animation:none!important;opacity:1!important;transform:none!important}
+.backdrop{position:fixed;inset:0;overflow:clip;pointer-events:none}
+img,svg,video,canvas{max-width:100%}
+.status{min-height:44px}
+@media(hover:none){.card:hover,.choice:hover,.btn:hover,.gh-link:hover,.back-link:hover,.bot-links a:hover{transform:none!important}.choice:hover .choice-icon,.choice:hover .go svg{transform:none!important}}
 </style>
 </head>
 <body>
@@ -257,7 +266,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
         Copy Code
       </button>
-      <div id="pairStatus" class="status" style="display:none;"></div>
+      <div id="pairStatus" class="status" style="visibility:hidden;" aria-live="polite"></div>
 
       <div id="pairSessionBox" style="display:none;">
         <div class="session-box" id="pairSessionText"></div>
@@ -280,7 +289,7 @@ let currentPairCode = '';
 
 function setStatus(kind, text) {
   const el = document.getElementById('pairStatus');
-  el.style.display = 'flex';
+  el.style.visibility = 'visible';
   el.className = 'status ' + kind;
   el.innerHTML = '<span class="dot"></span> ' + text;
 }

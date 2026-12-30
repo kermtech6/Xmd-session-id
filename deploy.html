@@ -75,6 +75,15 @@ code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding
 .link{color:var(--accent2)}
 .hidden{display:none}
 .foot{margin-top:44px;color:var(--faint);font-size:.85rem;text-align:center;line-height:1.7}
+
+/* Stability: no layout shift, no moving background (Kerm feedback). */
+html,body{overflow-x:clip;overscroll-behavior-y:none;scrollbar-gutter:stable}
+body{min-height:100svh}
+.orb,.reveal,.step,.code-char,.scan-line,.eyebrow::before,.brand-mark .link-line{animation:none!important;opacity:1!important;transform:none!important}
+.backdrop{position:fixed;inset:0;overflow:clip;pointer-events:none}
+img,svg,video,canvas{max-width:100%}
+.status{min-height:2.8em;line-height:1.4}
+@media(hover:none){.card:hover,.choice:hover,.btn:hover,.gh-link:hover,.back-link:hover,.bot-links a:hover{transform:none!important}.choice:hover .choice-icon,.choice:hover .go svg{transform:none!important}}
 </style>
 </head>
 <body>
