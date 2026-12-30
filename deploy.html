@@ -162,6 +162,10 @@ code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding
       <button class="btn" id="btn-download" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17"/></svg>Download index.js</button>
       <button class="btn" id="btn-plain" type="button">Download without session</button>
     </div>
+    <div class="field hidden" id="code-field" style="margin-top:16px">
+      <label for="code-out">Your generated index.js <small>— if Copy is blocked, long-press inside, Select All, then Copy</small></label>
+      <textarea id="code-out" readonly autocomplete="off" autocapitalize="off" spellcheck="false" style="min-height:140px"></textarea>
+    </div>
     <p class="info"><b>On your panel:</b> create a Node.js server, replace the startup file with this <code>index.js</code> (paste the copied code, or upload the file), then press Start.</p>
     <ol>
       <li>Create a Node.js server on the panel</li>
@@ -355,30 +359,39 @@ async function guard(fn) {
   catch (e) { setStatus(e.message || String(e), "err"); }
 }
 
-async function copyText(text) {
-  // iOS Safari often rejects clipboard.writeText after async work (template
-  // fetch + gzip) because the tap activation expired: fall back to a
-  // selected readonly textarea + execCommand, which iOS still allows.
+// Pre-generate the code as soon as a session is pasted, so the Copy tap
+// itself is 100% synchronous (iOS kills clipboard access after any await).
+let prepared = null;      // { code, note, key }
+let prepareSeq = 0;
+function currentKey() { return $("session").value + "|" + ($("shorten").checked ? "1" : "0"); }
+
+async function prepare() {
+  const key = currentKey();
+  if (!$("session").value.trim()) { prepared = null; $("code-field").classList.add("hidden"); return; }
+  if (prepared && prepared.key === key) return;
+  const seq = ++prepareSeq;
+  setStatus("Preparing your index.js…");
   try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch (e) { /* fall through to legacy copy */ }
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.readOnly = true;
-  ta.style.position = "fixed";
-  ta.style.top = "0";
-  ta.style.left = "0";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.focus();
-  ta.select();
-  ta.setSelectionRange(0, text.length);
-  let ok = false;
-  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
-  ta.remove();
-  return ok;
+    const { code, note } = await buildCode(true);
+    if (seq !== prepareSeq || currentKey() !== key) return; // stale
+    prepared = { code, note, key };
+    $("code-out").value = code;
+    $("code-field").classList.remove("hidden");
+    setStatus("Ready — " + note + ". Tap “Copy the full code”.", "ok");
+  } catch (e) {
+    if (seq !== prepareSeq) return;
+    prepared = null;
+    setStatus(e.message || String(e), "err");
+  }
 }
+let prepareTimer = null;
+function schedulePrepare() {
+  clearTimeout(prepareTimer);
+  prepareTimer = setTimeout(prepare, 350);
+}
+$("session").addEventListener("input", schedulePrepare);
+$("session").addEventListener("paste", () => setTimeout(prepare, 50));
+$("shorten").addEventListener("change", prepare);
 
 $("btn-show").addEventListener("click", () => {
   const s = $("session");
@@ -387,20 +400,53 @@ $("btn-show").addEventListener("click", () => {
   $("btn-show-label").textContent = shown ? "Hide session" : "Show session";
 });
 
-$("btn-copy").addEventListener("click", () => guard(async () => {
-  const { code, note } = await buildCode(true);
-  if (await copyText(code)) {
-    setStatus("Full code copied — " + note + ". Paste it as index.js on your panel.", "ok");
-  } else {
-    setStatus("Copy is blocked by your browser. Use “Download index.js” below, then upload that file on your panel.", "err");
+// Synchronous copy: no await before execCommand / clipboard.writeText.
+$("btn-copy").addEventListener("click", () => {
+  if (!prepared || prepared.key !== currentKey()) {
+    prepare().then(() => {
+      if (prepared) {
+        const ta = $("code-out");
+        ta.focus(); ta.select(); ta.setSelectionRange(0, ta.value.length);
+        setStatus("Ready — tap “Copy the full code” again, or long-press the selected code and tap Copy.", "ok");
+      }
+    });
+    return;
   }
-}));
+  const ta = $("code-out");
+  ta.value = prepared.code;
+  $("code-field").classList.remove("hidden");
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, ta.value.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  if (ok) {
+    setStatus("Full code copied — " + prepared.note + ". Paste it as index.js on your panel.", "ok");
+    return;
+  }
+  // Still inside the tap: try the async clipboard without awaiting first.
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(prepared.code).then(
+      () => setStatus("Full code copied — " + prepared.note + ". Paste it as index.js on your panel.", "ok"),
+      () => setStatus("Copy is blocked here. The code below is selected: long-press it, then tap Copy. Or use “Download index.js”.", "err")
+    );
+  } else {
+    setStatus("Copy is blocked here. The code below is selected: long-press it, then tap Copy. Or use “Download index.js”.", "err");
+  }
+});
 
-$("btn-download").addEventListener("click", () => guard(async () => {
-  const { code, note } = await buildCode(true);
-  download(code);
-  setStatus("index.js downloaded — " + note + ".", "ok");
-}));
+$("btn-download").addEventListener("click", () => {
+  if (prepared && prepared.key === currentKey()) {
+    download(prepared.code);
+    setStatus("index.js downloaded — " + prepared.note + ".", "ok");
+    return;
+  }
+  guard(async () => {
+    const { code, note } = await buildCode(true);
+    download(code);
+    setStatus("index.js downloaded — " + note + ".", "ok");
+  });
+});
 
 $("btn-plain").addEventListener("click", () => guard(async () => {
   const { code, note } = await buildCode(false);
