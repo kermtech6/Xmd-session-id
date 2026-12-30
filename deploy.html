@@ -58,6 +58,17 @@ textarea:focus{outline:none;border-color:var(--accent)}
 .status{margin-top:14px;font-size:.9rem;color:var(--dim);min-height:1.3em}
 .status.ok{color:var(--green)} .status.err{color:var(--red)}
 label.check{display:flex;gap:9px;align-items:center;color:var(--dim);font-size:.9rem;cursor:pointer}
+.settings{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:14px;margin-top:18px}
+@media(max-width:640px){.settings{grid-template-columns:1fr 1fr}.settings .field:last-child{grid-column:1/-1}}
+.settings input[type=text],.settings input[type=tel]{width:100%;background:#0d0f12;border:1px solid var(--border);border-radius:10px;color:var(--text);padding:12px 14px;font:inherit;font-size:.95rem}
+.settings input:focus{outline:none;border-color:var(--accent)}
+.toggle{display:flex;align-items:center;gap:10px;cursor:pointer;color:var(--dim);font-size:.9rem;font-weight:600}
+.toggle input{position:absolute;opacity:0;pointer-events:none}
+.toggle .track{width:52px;height:30px;border-radius:999px;background:#0d0f12;border:1px solid var(--border);position:relative;flex-shrink:0;transition:background .15s,border-color .15s}
+.toggle .track::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--dim);transition:transform .15s,background .15s}
+.toggle input:checked + .track{background:rgba(139,92,246,.25);border-color:var(--accent)}
+.toggle input:checked + .track::after{transform:translateX(22px);background:var(--accent2)}
+.toggle input:focus-visible + .track{outline:2px solid var(--accent);outline-offset:2px}
 ol{margin:6px 0 0 20px;color:var(--dim);line-height:1.75;font-size:.94rem}
 ol b{color:var(--text)}
 code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding:1px 7px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85em;color:var(--accent2)}
@@ -136,6 +147,21 @@ code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding
       <textarea id="session" placeholder="Paste your SESSION_ID here…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
       <div class="row"><button class="btn" id="btn-show" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg><span id="btn-show-label">Show session</span></button></div>
     </div>
+    <div class="settings">
+      <div class="field">
+        <label for="mode-toggle">Mode <small>— who can use the bot</small></label>
+        <label class="toggle"><input type="checkbox" id="mode-toggle" checked><span class="track" aria-hidden="true"></span><span id="mode-label">Public</span></label>
+      </div>
+      <div class="field">
+        <label for="prefix">Prefix <small>— default .</small></label>
+        <input type="text" id="prefix" value="." maxlength="3" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="prefix-help">
+      </div>
+      <div class="field">
+        <label for="sudo">Sudo number <small>— your number by default, editable</small></label>
+        <input type="tel" id="sudo" placeholder="Paste your session first" autocomplete="off" inputmode="tel" spellcheck="false">
+      </div>
+    </div>
+    <p class="info" id="prefix-help" style="margin-top:10px">Choose these before copying: they are written directly into your generated <code>index.js</code>.</p>
     <div class="row">
       <label class="check"><input type="checkbox" id="shorten" checked> Shorten the session inside the panel file (gzip, still fully compatible)</label>
     </div>
@@ -173,7 +199,7 @@ code{background:#0d0f12;border:1px solid var(--border);border-radius:6px;padding
       <li>Set the startup file to <code>index.js</code> if the panel asks</li>
       <li>Press Start — the bot connects with your session, test <code>.menu</code></li>
     </ol>
-    <div class="note">The bot settings are already inside the bot code — nothing else to fill. Keep the file private: it contains your session.</div>
+    <div class="note">Your mode, prefix and sudo choices above are written into this file. Keep the file private: it contains your session.</div>
   </div>
 
   <p class="foot">No session yet? <a class="link" href="/scan">Scan the QR</a> or <a class="link" href="/pair">use a pair code</a> first.<br>
@@ -297,7 +323,8 @@ function decodeSession(raw) {
   const json = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
   const creds = JSON.parse(json);
   if (!creds || !creds.me || !creds.me.id) throw new Error("no me.id");
-  return { b64: s, json };
+  const number = String(creds.me.id).split(/[:@]/)[0].replace(/\D/g, "");
+  return { b64: s, json, number };
 }
 
 async function shortenSession(json) {
@@ -317,10 +344,47 @@ async function shortenSession(json) {
   return "KERMGZ:" + btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+// Panel settings chosen before copying. The template itself carries no
+// default sudo number, so the sudo field is pre-filled from the pasted
+// session's own number (client-side only) and stays editable.
+let sudoTouched = false;
+function prefillSudo() {
+  if (sudoTouched) return;
+  try {
+    const decoded = decodeSession($("session").value);
+    if (decoded && decoded.number) $("sudo").value = decoded.number;
+  } catch (e) { /* invalid session: buildCode reports it */ }
+}
+function panelSettings() {
+  const mode = $("mode-toggle").checked ? "public" : "private";
+  const prefix = $("prefix").value.trim() || ".";
+  if (/[\s'"\\`]/.test(prefix)) throw new Error("Prefix cannot contain spaces or quotes. Example: . or !");
+  const sudo = $("sudo").value.split(/[,;]+/).map(n => n.replace(/\D/g, "")).filter(Boolean).join(",");
+  if (sudo && sudo.split(",").some(n => n.length < 7 || n.length > 15)) {
+    throw new Error("Sudo number looks invalid. Use the full international format, digits only.");
+  }
+  return { mode, prefix, sudo };
+}
+function applySettings(tpl, s) {
+  const lines = [
+    [/^const PREFIX = .*$/m, "const PREFIX = " + JSON.stringify(s.prefix)],
+    [/^const MODE = .*$/m, "const MODE = " + JSON.stringify(s.mode)],
+    [/^const SUDO = .*$/m, "const SUDO = " + JSON.stringify(s.sudo)]
+  ];
+  let code = tpl;
+  for (const [re, line] of lines) {
+    if (!re.test(code)) throw new Error("template settings marker missing");
+    code = code.replace(re, line);
+  }
+  return code;
+}
+
 async function buildCode(withSession) {
   const tpl = await getTemplate();
+  const settings = panelSettings();
+  const settingsNote = "mode " + settings.mode + ", prefix " + settings.prefix + (settings.sudo ? ", sudo set" : ", no sudo");
   if (!withSession) {
-    return { code: tpl, note: "without session — replace TA SESSION ICI with your SESSION_ID later" };
+    return { code: applySettings(tpl, settings), note: "without session (" + settingsNote + ") — replace TA SESSION ICI with your SESSION_ID later" };
   }
   let decoded;
   try {
@@ -341,7 +405,7 @@ async function buildCode(withSession) {
     }
   }
   if (!tpl.includes("TA SESSION ICI")) throw new Error("template marker missing");
-  return { code: tpl.split("TA SESSION ICI").join(injected), note };
+  return { code: applySettings(tpl, settings).split("TA SESSION ICI").join(injected), note: note + "; " + settingsNote };
 }
 
 function download(code) {
@@ -363,9 +427,14 @@ async function guard(fn) {
 // itself is 100% synchronous (iOS kills clipboard access after any await).
 let prepared = null;      // { code, note, key }
 let prepareSeq = 0;
-function currentKey() { return $("session").value + "|" + ($("shorten").checked ? "1" : "0"); }
+function currentKey() {
+  return [$("session").value, $("shorten").checked ? "1" : "0",
+    $("mode-toggle").checked ? "public" : "private",
+    $("prefix").value, $("sudo").value].join("|");
+}
 
 async function prepare() {
+  prefillSudo();
   const key = currentKey();
   if (!$("session").value.trim()) { prepared = null; $("code-field").classList.add("hidden"); return; }
   if (prepared && prepared.key === key) return;
@@ -392,6 +461,12 @@ function schedulePrepare() {
 $("session").addEventListener("input", schedulePrepare);
 $("session").addEventListener("paste", () => setTimeout(prepare, 50));
 $("shorten").addEventListener("change", prepare);
+$("mode-toggle").addEventListener("change", () => {
+  $("mode-label").textContent = $("mode-toggle").checked ? "Public" : "Private";
+  prepare();
+});
+$("prefix").addEventListener("input", schedulePrepare);
+$("sudo").addEventListener("input", () => { sudoTouched = true; schedulePrepare(); });
 
 $("btn-show").addEventListener("click", () => {
   const s = $("session");
