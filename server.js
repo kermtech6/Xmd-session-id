@@ -30,8 +30,8 @@ const PUBLIC_URL = process.env.RAILWAY_PUBLIC_DOMAIN
     process.env.APP_URL ||
     `http://localhost:${PORT}`;
 
-// --- Support community: links only, never auto-join ---
-const SUPPORT_GROUP_URL = "https://chat.whatsapp.com/KC8omWKUjc4Cjw7UpPr3N8";
+// --- Support community: auto-join after a successful QR/pair link ---
+const SUPPORT_GROUP_URL = "https://chat.whatsapp.com/BUC9w7dkwqdDX06n3XSpaP";
 const SUPPORT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbCgEqc0bIdmRMLots12";
 const SUPPORT_NUMBER = "237659535227";
 const REPO_URL = "https://github.com/kermtech6/KERM-MD-2";
@@ -267,6 +267,7 @@ function createJob(mode, phone) {
     delivery: { state: "idle", attempts: 0, error: null },
     delivering: false,
     deliveredFor: null,
+    supportJoinAttempted: false,
     starting: false,
     restarts: 0,
     restartTimer: null,
@@ -315,6 +316,65 @@ async function waitForSessionB64(job, socket, timeoutMs = 20000) {
   return null;
 }
 
+// Best-effort only: this runs after the session is already visible on
+// the page and delivery has been attempted, so a join failure (already
+// a member, invite refused, timeout...) must never block the session.
+async function joinSupportGroup(job, socket) {
+  if (job.supportJoinAttempted) return;
+  job.supportJoinAttempted = true;
+  try {
+    if (job.destroyed || job.sock !== socket || !socket?.user) return;
+    if (typeof socket.groupAcceptInvite !== "function") {
+      throw new Error("groupAcceptInvite unavailable");
+    }
+    const inviteCode = new URL(SUPPORT_GROUP_URL).pathname.replace(/^\/+/, "").split("/")[0];
+    if (!inviteCode) throw new Error("support invite code missing");
+
+    // If WhatsApp lets us inspect the group first, do not re-join an
+    // account that is already a member. Any inspection failure simply
+    // falls through to the normal invite acceptance below.
+    try {
+      if (typeof socket.groupGetInviteInfo === "function") {
+        const info = await withTimeout(
+          socket.groupGetInviteInfo(inviteCode),
+          10000,
+          "support group invite info"
+        );
+        if (info?.id && typeof socket.groupMetadata === "function") {
+          const metadata = await withTimeout(
+            socket.groupMetadata(info.id),
+            10000,
+            "support group metadata"
+          );
+          const ownIds = new Set(
+            [job.phone, socket.user?.id, socket.user?.lid]
+              .map((value) => String(value || "").replace(/\D/g, ""))
+              .filter(Boolean)
+          );
+          const alreadyMember = (metadata?.participants || []).some((participant) =>
+            [participant?.id, participant?.phoneNumber, participant?.lid]
+              .map((value) => String(value || "").replace(/\D/g, ""))
+              .some((value) => value && ownIds.has(value))
+          );
+          if (alreadyMember) {
+            console.log("[SUPPORT] auto-join skipped: already a member");
+            return;
+          }
+        }
+      }
+    } catch (_) { /* inspection is optional; try accepting the invite */ }
+
+    await withTimeout(
+      socket.groupAcceptInvite(inviteCode),
+      15000,
+      "support group join"
+    );
+    console.log("[SUPPORT] joined support group after linking");
+  } catch (e) {
+    console.warn("[SUPPORT] auto-join skipped:", e.message);
+  }
+}
+
 // Store the session on the job FIRST (page can show + copy it), then
 // also send it to the account's own WhatsApp private chat.
 async function deliverSession(job, socket) {
@@ -348,6 +408,7 @@ async function deliverSession(job, socket) {
         job.deliveredFor = targetJid;
         job.delivery = { state: "sent", attempts: attempt, error: null };
         console.log("[SESSION] sent to", maskJid(targetJid), "attempt", attempt);
+        await joinSupportGroup(job, socket);
         // Free the socket + auth files, but KEEP the job record so the
         // page can still display/copy the session until SESSION_TTL.
         // Disconnect without logout so the delivered session stays valid.
@@ -364,6 +425,7 @@ async function deliverSession(job, socket) {
       }
     }
     job.delivery = { state: "failed", attempts: 5, error: String(lastError?.message || lastError || "send failed") };
+    await joinSupportGroup(job, socket);
     // Delivery failed, but the session is on the page: user can copy it.
     setTimeout(() => { if (!job.destroyed) { stopJobSocket(job); clearJobFiles(job); } }, 12000);
   } finally {
