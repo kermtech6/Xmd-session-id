@@ -566,6 +566,7 @@ app.get("/", (req, res) => res.sendFile(path.join(__dirname, "index.html")));
 app.get("/scan", (req, res) => res.sendFile(path.join(__dirname, "qr.html")));
 app.get("/pair", (req, res) => res.sendFile(path.join(__dirname, "pair.html")));
 app.get("/deploy", (req, res) => res.sendFile(path.join(__dirname, "deploy.html")));
+app.get("/prompt", (req, res) => res.sendFile(path.join(__dirname, "prompt.html")));
 app.get("/deploy-template.txt", (req, res) => {
   res.type("text/plain; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
