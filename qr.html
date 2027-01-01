@@ -233,7 +233,7 @@ img,svg,video,canvas{max-width:100%}
         <div class="scan-line" id="scanLine"></div>
         <div class="corner tl"></div><div class="corner tr"></div>
         <div class="corner bl"></div><div class="corner br"></div>
-        <img id="qrImg" src="/qr?t=" alt="QR Code">
+        <img id="qrImg" alt="QR Code">
       </div>
 
       <div id="qrStatus" class="status waiting">
@@ -265,6 +265,7 @@ const status = document.getElementById('qrStatus');
 const copyBtn = document.getElementById('qrCopyBtn');
 const qrBox = document.getElementById('qrBox');
 let qrIv = null;
+let qrJobId = null;
 
 function showSession(session) {
   if (!session) return;
@@ -280,21 +281,21 @@ function setStatus(kind, text) {
 }
 
 function poll() {
-  fetch('/api/status').then(r => r.json()).then(d => {
+  if (!qrJobId) return;
+  fetch('/api/jobs/' + qrJobId + '/status').then(r => r.json()).then(d => {
+    if (d.sessionId) showSession(d.sessionId);
     if (d.connected || d.delivery === 'sent') {
       qrBox.classList.add('is-connected');
-      if (d.delivery === 'sent') {
-        setStatus('connected', 'Connected! Session sent to your WhatsApp private chat.');
+      if (d.sessionId && (d.delivery === 'sent' || d.delivery === 'failed')) {
+        setStatus('connected', 'Connected! Copy your session below. It was also sent to your WhatsApp private chat.');
         if (qrIv) { clearInterval(qrIv); qrIv = null; }
-      } else if (d.delivery === 'failed') {
-        setStatus('error', 'Connected, but sending failed. Tap Reset and scan again.');
       } else {
-        setStatus('connected', 'Connected! Sending session to your WhatsApp…');
+        setStatus('connected', 'Connected! Preparing your session…');
       }
       return;
     }
     if (d.qr) {
-      img.src = '/qr?t=' + Date.now();
+      img.src = '/api/jobs/' + qrJobId + '/qr?t=' + Date.now();
       setStatus('waiting', 'Scan the QR code with WhatsApp');
     } else {
       setStatus('waiting', 'Waiting for QR (connecting to WhatsApp)…');
@@ -302,9 +303,21 @@ function poll() {
   }).catch(() => setStatus('error', 'Connection error with the server'));
 }
 
-function startPoll() {
+async function newQrJob() {
+  const r = await fetch('/api/jobs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'qr' })
+  });
+  const d = await r.json();
+  if (d.error) throw new Error(d.error);
+  qrJobId = d.jobId;
+}
+
+async function startPoll() {
   if (qrIv) clearInterval(qrIv);
   qrBox.classList.remove('is-connected');
+  try { await newQrJob(); } catch (e) { setStatus('error', e.message || 'Connection error with the server'); return; }
   poll();
   qrIv = setInterval(poll, 2500);
 }
@@ -315,7 +328,8 @@ document.getElementById('resetBtn').onclick = async () => {
   document.getElementById('qrSessionBox').style.display = 'none';
   copyBtn.style.display = 'none';
   try {
-    await fetch('/api/reset', { method: 'POST' });
+    if (qrJobId) await fetch('/api/jobs/' + qrJobId + '/reset', { method: 'POST' });
+    qrJobId = null;
     setStatus('waiting', 'Session cleared, generating new QR…');
     startPoll();
   } catch (e) {

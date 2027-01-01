@@ -3,6 +3,7 @@
  * Compatible with Railway / Render / Koyeb (dynamic PORT + healthcheck).
  */
 const fs = require("fs");
+const crypto = require("crypto");
 const path = require("path");
 const express = require("express");
 const baileys = require("@whiskeysockets/baileys");
@@ -69,28 +70,6 @@ app.use((req, res, next) => {
   next();
 });
 
-let sock = null;
-let pairingPhone = null;
-let globalQr = null;
-let globalSession = null;
-let starting = false;
-let restartTimer = null;
-let httpReady = false;
-// Delivery state exposed by /api/status (never the session itself):
-// idle -> sending -> sent | failed. The QR/pair pages poll this so the
-// user sees "sent to your WhatsApp" instead of an endless "preparing".
-let delivery = { state: "idle", attempts: 0, error: null };
-let delivering = false;
-let deliveredFor = null;
-// Diagnostics exposed by /health + /api/status (no secrets): which WA
-// version this socket registered with, last disconnect code, and the
-// last pairing error (e.g. passkey required, rate-overlimit). When
-// pairing "does not give a code" these say whether WhatsApp refused,
-// timed out, or the socket never became ready.
-let waVersionUsed = null;
-let lastCloseCode = null;
-let lastPairError = null;
-
 function withTimeout(promise, ms, label) {
   return Promise.race([
     Promise.resolve(promise),
@@ -122,8 +101,7 @@ function normalizeTargetJid(raw) {
   return user.split(":")[0] + "@" + (server || "s.whatsapp.net");
 }
 
-// Simple per-IP rate limit for pairing/reset (single shared socket:
-// one abusive visitor must not lock everyone else out).
+// Simple per-IP rate limit for pairing/reset.
 const rateHits = new Map();
 function rateLimited(req, key, max, windowMs) {
   const id = key + ":" + (req.ip || req.socket?.remoteAddress || "?");
@@ -186,159 +164,6 @@ async function resolveWaVersion() {
   return best;
 }
 
-function clearSessionFiles() {
-  try {
-    if (!fs.existsSync(SESSION_DIR)) return;
-    for (const f of fs.readdirSync(SESSION_DIR)) {
-      fs.unlinkSync(path.join(SESSION_DIR, f));
-    }
-  } catch (_) {}
-}
-
-function scheduleRestart(ms = 2500) {
-  if (restartTimer) clearTimeout(restartTimer);
-  restartTimer = setTimeout(() => {
-    restartTimer = null;
-    startSession().catch(console.error);
-  }, ms);
-}
-
-function stopSocket() {
-  try {
-    sock?.ev?.removeAllListeners?.();
-  } catch (_) {}
-  try {
-    sock?.end?.(undefined);
-  } catch (_) {}
-  try {
-    sock?.ws?.close?.();
-  } catch (_) {}
-  sock = null;
-}
-
-// Wait until creds.json is fully written (me.id present, size stable)
-// instead of guessing with a fixed delay after "open". Returns the
-// base64 session string, or null on timeout.
-async function waitForSessionB64(socket, timeoutMs = 20000) {
-  const credsPath = path.join(SESSION_DIR, "creds.json");
-  const deadline = Date.now() + timeoutMs;
-  let lastSize = -1;
-  while (Date.now() < deadline) {
-    try {
-      if (fs.existsSync(credsPath)) {
-        const raw = fs.readFileSync(credsPath, "utf8");
-        const creds = JSON.parse(raw);
-        if (creds?.me?.id && raw.length === lastSize) {
-          return Buffer.from(raw, "utf8").toString("base64");
-        }
-        lastSize = raw.length;
-      }
-    } catch (_) {
-      // Partial write — keep polling.
-    }
-    await new Promise((r) => setTimeout(r, 700));
-  }
-  const creds = socket?.authState?.creds;
-  if (creds?.me?.id) {
-    const raw = JSON.stringify(creds, BufferJSON?.replacer);
-    return Buffer.from(raw, "utf8").toString("base64");
-  }
-  return null;
-}
-
-// Send the SESSION_ID to the connected account's own private chat.
-// Retries with backoff: a single transient failure (socket hiccup right
-// after pairing) used to lose the session silently forever.
-async function deliverSession(socket) {
-  const userJid = socket?.user?.id;
-  const targetJid = normalizeTargetJid(pairingPhone || userJid);
-  if (!targetJid) {
-    console.error("[SESSION] no target JID on open, cannot deliver");
-    delivery = { state: "failed", attempts: 0, error: "no target" };
-    return;
-  }
-  if (delivering || deliveredFor === targetJid) {
-    console.log("[SESSION] delivery already done/in progress for", maskJid(targetJid));
-    return;
-  }
-  delivering = true;
-  delivery = { state: "sending", attempts: 0, error: null };
-  try {
-    const sessionB64 = await waitForSessionB64(socket);
-    if (!sessionB64) {
-      console.error("[SESSION] creds not ready after timeout for", maskJid(targetJid));
-      delivery = { state: "failed", attempts: 0, error: "creds not ready" };
-      return;
-    }
-    globalSession = sessionB64;
-
-    // Presence first: a companion that never announces itself can have
-    // its self-messages stuck in "waiting for this message".
-    try {
-      await socket.sendPresenceUpdate("available");
-      console.log("[SESSION] presence available sent");
-    } catch (e) {
-      console.warn("[SESSION] presence failed:", e.message);
-    }
-
-    let lastError = null;
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      delivery.attempts = attempt;
-      try {
-        if (sock !== socket || !socket.user) throw new Error("socket replaced");
-        console.log(
-          "[SESSION] sending to",
-          maskJid(targetJid),
-          "attempt",
-          attempt
-        );
-        const sessionMsg = await socket.sendMessage(targetJid, { text: sessionB64 });
-        await socket.sendMessage(
-          targetJid,
-          { text: buildSuccessMessage() },
-          { quoted: sessionMsg }
-        );
-        deliveredFor = targetJid;
-        delivery = { state: "sent", attempts: attempt, error: null };
-        console.log("[SESSION] sent to", maskJid(targetJid), "attempt", attempt);
-        pairingPhone = null;
-        globalSession = null;
-        // Give relay/retry receipts time to settle before wiping creds
-        // and freeing the generator for the next visitor. Disconnect
-        // without logout so the delivered session stays valid.
-        setTimeout(() => {
-          if (sock !== socket) return;
-          stopSocket();
-          clearSessionFiles();
-          pairingPhone = null;
-          deliveredFor = null;
-          delivery = { state: "idle", attempts: 0, error: null };
-          scheduleRestart(1500);
-        }, 12000);
-        return;
-      } catch (e) {
-        lastError = e;
-        console.error(
-          "[SESSION] send failed attempt",
-          attempt,
-          "to",
-          maskJid(targetJid) + ":",
-          e.message
-        );
-        await new Promise((r) => setTimeout(r, attempt * 2000));
-      }
-    }
-    delivery = {
-      state: "failed",
-      attempts: 5,
-      error: String(lastError?.message || lastError || "send failed")
-    };
-    console.error("[SESSION] delivery failed after 5 attempts:", delivery.error);
-  } finally {
-    delivering = false;
-  }
-}
-
 function buildSuccessMessage() {
   const bar = "───────────────";
   return (
@@ -363,217 +188,201 @@ function buildSuccessMessage() {
   );
 }
 
-app.get("/health", (req, res) => {
-  res.status(200).json({
-    ok: true,
-    http: httpReady,
-    whatsapp: !!sock?.user,
-    qr: !!globalQr,
-    waVersion: waVersionUsed,
-    lastCloseCode
-  });
-});
+/* ------------------------------------------------------------------ */
+/* Per-visitor jobs                                                    */
+/*                                                                     */
+/* Every visitor gets their OWN job: own socket, own auth folder,     */
+/* own QR / pairing code, own session. The old design had ONE global  */
+/* socket shared by everybody, so as soon as one person (or a stale   */
+/* persisted login) was connected, every other visitor was told       */
+/* "Already connected, reset first" even though THEIR device was      */
+/* never linked. That global state is gone.                           */
+/*                                                                     */
+/* After linking (QR or code) the session is stored on the job and    */
+/* returned by GET /api/jobs/:id/status, so the page shows it with a  */
+/* Copy button. The WhatsApp private-message delivery still happens   */
+/* in addition, but the user no longer depends on it arriving.        */
+/* ------------------------------------------------------------------ */
+const jobs = new Map();
+const MAX_JOBS = 10;
+const JOB_TTL_MS = 6 * 60 * 1000;        // time to scan / type the code
+const SESSION_TTL_MS = 15 * 60 * 1000;   // time the session stays copyable on the page
+let waVersionUsed = null;
+let waVersionPromise = null;
 
-// Home page — choose QR or pairing code
-app.get("/", (req, res) => {
-  res.sendFile(path.join(__dirname, "index.html"));
-});
-
-// Dedicated QR page (file is qr.html, route is /scan
-// since /qr already serves the QR code image below)
-app.get("/scan", (req, res) => {
-  res.sendFile(path.join(__dirname, "qr.html"));
-});
-
-// Dedicated pairing code page
-app.get("/pair", (req, res) => {
-  res.sendFile(path.join(__dirname, "pair.html"));
-});
-
-// Deploy page — Koyeb / Railway / Heroku deploy buttons + index.js
-// generator for VPS / Pterodactyl panel. The session is used in the
-// visitor's browser only; it is never sent to or logged by this server,
-// and never placed in a deploy URL.
-app.get("/deploy", (req, res) => {
-  res.sendFile(path.join(__dirname, "deploy.html"));
-});
-
-// Launcher template downloaded by the deploy page (no session inside,
-// placeholder only). Served as text so browsers never execute it.
-app.get("/deploy-template.txt", (req, res) => {
-  res.type("text/plain; charset=utf-8");
-  res.setHeader("Cache-Control", "no-store");
-  res.sendFile(path.join(__dirname, "deploy-template.txt"));
-});
-
-app.get("/qr", async (req, res) => {
-  try {
-    if (!globalQr) {
-      return res.status(404).json({ error: "QR code not available" });
-    }
-    const buf = await qrcode.toBuffer(globalQr, { type: "png", margin: 1, width: 256 });
-    res.type("png").end(buf);
-  } catch (e) {
-    res.status(500).json({ error: String(e.message) });
+function getWaVersion() {
+  if (!waVersionPromise) {
+    waVersionPromise = resolveWaVersion()
+      .then((v) => { waVersionUsed = v ? v.join(".") : null; return v; })
+      .catch(() => null);
   }
-});
-
-app.get("/api/status", (req, res) => {
-  res.json({
-    connected: !!sock?.user,
-    qr: !!globalQr,
-    pairing: !!pairingPhone,
-    delivery: delivery.state,
-    deliveryAttempts: delivery.attempts,
-    deliveryError: delivery.error,
-    waVersion: waVersionUsed,
-    lastCloseCode,
-    pairError: lastPairError
-  });
-});
-
-// Manual retry if delivery failed while still connected.
-app.post("/api/resend-session", async (req, res) => {
-  if (rateLimited(req, "resend", 5, 60_000)) {
-    return res.status(429).json({ error: "Too many attempts, wait a minute" });
-  }
-  if (!sock?.user) {
-    return res.json({ error: "Not connected, scan the QR or pair first" });
-  }
-  if (delivery.state === "sent") {
-    return res.json({ ok: true, delivery: "sent" });
-  }
-  deliveredFor = null;
-  deliverSession(sock).catch((e) =>
-    console.error("[SESSION] resend error:", e.message)
-  );
-  return res.json({ ok: true, delivery: "sending" });
-});
-
-// One pairing-code request on a READY socket. WhatsApp only answers
-// requestPairingCode after the handshake (first QR update); asking
-// 1.5s after socket creation, or on a socket mid-restart, made the
-// request hang forever and the page never gave a code (Kerm test).
-// Wait for the QR, cap the request, surface the real WhatsApp error
-// (rate-overlimit, bad-request...) instead of hanging.
-async function requestPairingCodeOnce(phone) {
-  const deadline = Date.now() + 25_000;
-  while (Date.now() < deadline) {
-    if (sock?.user) throw new Error("Already connected, reset first");
-    if (sock && globalQr) break;
-    if (!sock && !starting) startSession().catch(console.error);
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  if (!sock || !globalQr) {
-    throw new Error(
-      "WhatsApp connection not ready (no handshake/QR yet" +
-        (lastCloseCode ? ", last close " + lastCloseCode : "") +
-        "), try again in a few seconds"
-    );
-  }
-  if (typeof sock.requestPairingCode !== "function") {
-    throw new Error("Connection not ready");
-  }
-  const socket = sock;
-  const code = await withTimeout(
-    socket.requestPairingCode(phone),
-    25_000,
-    "pairing code - WhatsApp did not answer"
-  );
-  if (!code) throw new Error("WhatsApp returned an empty pairing code");
-  return code;
+  return waVersionPromise;
 }
 
-app.post("/api/pairing-code", async (req, res) => {
-  try {
-    if (rateLimited(req, "pair", 5, 60_000)) {
-      return res.status(429).json({ error: "Too many attempts, wait a minute" });
-    }
-    if (sock?.user) {
-      return res.json({ error: "Already connected, reset first" });
-    }
-    const phone = String(req.body?.phone || "").replace(/\D/g, "");
-    if (!phone || phone.length < 10 || phone.length > 15) {
-      return res.json({ error: "Invalid number (e.g. 237651234567)" });
-    }
-    pairingPhone = phone + "@s.whatsapp.net";
-    lastPairError = null;
-    let code;
+function jobDir(job) { return path.join(SESSION_DIR, job.id); }
+
+function clearJobFiles(job) {
+  try { fs.rmSync(jobDir(job), { recursive: true, force: true }); } catch (_) {}
+}
+
+function stopJobSocket(job) {
+  const s = job.sock;
+  job.sock = null;
+  job.qr = null;
+  try { s?.ev?.removeAllListeners?.(); } catch (_) {}
+  try { s?.end?.(undefined); } catch (_) {}
+  try { s?.ws?.close?.(); } catch (_) {}
+}
+
+function destroyJob(job) {
+  if (!job || job.destroyed) return;
+  job.destroyed = true;
+  if (job.restartTimer) clearTimeout(job.restartTimer);
+  stopJobSocket(job);
+  clearJobFiles(job);
+  jobs.delete(job.id);
+}
+
+function touchJob(job, ttl) {
+  job.expiresAt = Date.now() + ttl;
+}
+
+// Periodic cleanup: expired jobs lose socket + auth files + session.
+setInterval(() => {
+  const now = Date.now();
+  for (const job of [...jobs.values()]) {
+    if (job.expiresAt && now > job.expiresAt) destroyJob(job);
+  }
+}, 30 * 1000).unref?.();
+
+function createJob(mode, phone) {
+  const job = {
+    id: crypto.randomBytes(18).toString("hex"),
+    mode: mode === "pair" ? "pair" : "qr",
+    phone: phone || null,
+    sock: null,
+    qr: null,
+    connected: false,
+    sessionId: null,
+    delivery: { state: "idle", attempts: 0, error: null },
+    delivering: false,
+    deliveredFor: null,
+    starting: false,
+    restarts: 0,
+    restartTimer: null,
+    lastCloseCode: null,
+    pairError: null,
+    destroyed: false,
+    expiresAt: Date.now() + JOB_TTL_MS
+  };
+  jobs.set(job.id, job);
+  return job;
+}
+
+function scheduleJobRestart(job, ms = 2500) {
+  if (job.destroyed || job.sessionId) return;
+  if (job.restartTimer) clearTimeout(job.restartTimer);
+  job.restartTimer = setTimeout(() => {
+    job.restartTimer = null;
+    startJob(job).catch((e) => console.error("[JOB] restart error:", e.message));
+  }, ms);
+}
+
+// Wait until this job's creds.json is fully written (me.id present,
+// size stable). Returns the base64 session string, or null.
+async function waitForSessionB64(job, socket, timeoutMs = 20000) {
+  const credsPath = path.join(jobDir(job), "creds.json");
+  const deadline = Date.now() + timeoutMs;
+  let lastSize = -1;
+  while (Date.now() < deadline) {
     try {
-      code = await requestPairingCodeOnce(phone);
-    } catch (firstError) {
-      // One retry on a completely fresh socket + auth: a hung or
-      // refused request can leave creds.me poisoned for this number,
-      // and a socket mid-restart never answers. Fresh creds, fresh
-      // handshake, then ask again.
-      // An explicit WhatsApp refusal (rate-overlimit, bad-request)
-      // must not be retried at once: that only deepens the limit.
-      if (/rate|bad-request|not-authorized|forbidden/i.test(String(firstError.message || ""))) {
-        throw firstError;
+      if (fs.existsSync(credsPath)) {
+        const raw = fs.readFileSync(credsPath, "utf8");
+        const creds = JSON.parse(raw);
+        if (creds?.me?.id && raw.length === lastSize) {
+          return Buffer.from(raw, "utf8").toString("base64");
+        }
+        lastSize = raw.length;
       }
-      console.error("[PAIR] first attempt failed:", firstError.message, "- retrying on fresh socket");
-      lastPairError = String(firstError.message || firstError);
-      stopSocket();
-      clearSessionFiles();
-      globalQr = null;
-      scheduleRestart(1000);
-      code = await requestPairingCodeOnce(phone);
-    }
-    lastPairError = null;
-    const formatted = String(code).match(/.{1,4}/g)?.join("-") || code;
-    console.log("[PAIR] code issued for", maskJid(pairingPhone));
-    return res.json({ success: true, code: formatted });
-  } catch (e) {
-    pairingPhone = null;
-    lastPairError = String(e.message || e);
-    console.error("[PAIR] failed:", lastPairError);
-    return res.json({
-      error:
-        lastPairError +
-        ". If WhatsApp keeps refusing, wait a few minutes (too many attempts) and check Linked Devices is not full."
-    });
+    } catch (_) { /* partial write, keep polling */ }
+    await new Promise((r) => setTimeout(r, 700));
   }
-});
-
-app.post("/api/reset", async (req, res) => {
-  try {
-    if (rateLimited(req, "reset", 5, 60_000)) {
-      return res.status(429).json({ error: "Too many resets, wait a minute" });
-    }
-    stopSocket();
-    clearSessionFiles();
-    globalQr = null;
-    globalSession = null;
-    pairingPhone = null;
-    deliveredFor = null;
-    lastPairError = null;
-    delivery = { state: "idle", attempts: 0, error: null };
-    scheduleRestart(1000);
-    res.json({ ok: true });
-  } catch (e) {
-    res.status(500).json({ error: String(e.message || e) });
+  const creds = socket?.authState?.creds;
+  if (creds?.me?.id) {
+    const raw = JSON.stringify(creds, BufferJSON?.replacer);
+    return Buffer.from(raw, "utf8").toString("base64");
   }
-});
+  return null;
+}
 
-async function startSession() {
-  if (starting) {
-    // A start is already in flight (version fetch is capped, so it
-    // finishes); retry shortly instead of dropping this restart and
-    // leaving the generator with no socket at all.
-    scheduleRestart(3000);
+// Store the session on the job FIRST (page can show + copy it), then
+// also send it to the account's own WhatsApp private chat.
+async function deliverSession(job, socket) {
+  const targetJid = normalizeTargetJid(job.phone ? job.phone + "@s.whatsapp.net" : socket?.user?.id);
+  if (!targetJid) {
+    job.delivery = { state: "failed", attempts: 0, error: "no target" };
     return;
   }
-  starting = true;
-
+  if (job.delivering || job.deliveredFor === targetJid) return;
+  job.delivering = true;
+  job.delivery = { state: "sending", attempts: 0, error: null };
   try {
-    stopSocket();
-    globalQr = null;
+    const sessionB64 = job.sessionId || (await waitForSessionB64(job, socket));
+    if (!sessionB64) {
+      job.delivery = { state: "failed", attempts: 0, error: "creds not ready" };
+      return;
+    }
+    job.sessionId = sessionB64;              // visible + copyable on the page
+    job.connected = true;
+    touchJob(job, SESSION_TTL_MS);
 
-    const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
-    const version = await resolveWaVersion();
+    try { await socket.sendPresenceUpdate("available"); } catch (_) {}
+
+    let lastError = null;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      job.delivery.attempts = attempt;
+      try {
+        if (job.sock !== socket || !socket.user) throw new Error("socket replaced");
+        const sessionMsg = await socket.sendMessage(targetJid, { text: sessionB64 });
+        await socket.sendMessage(targetJid, { text: buildSuccessMessage() }, { quoted: sessionMsg });
+        job.deliveredFor = targetJid;
+        job.delivery = { state: "sent", attempts: attempt, error: null };
+        console.log("[SESSION] sent to", maskJid(targetJid), "attempt", attempt);
+        // Free the socket + auth files, but KEEP the job record so the
+        // page can still display/copy the session until SESSION_TTL.
+        // Disconnect without logout so the delivered session stays valid.
+        setTimeout(() => {
+          if (job.destroyed) return;
+          stopJobSocket(job);
+          clearJobFiles(job);
+        }, 12000);
+        return;
+      } catch (e) {
+        lastError = e;
+        console.error("[SESSION] send failed attempt", attempt, "to", maskJid(targetJid) + ":", e.message);
+        await new Promise((r) => setTimeout(r, attempt * 2000));
+      }
+    }
+    job.delivery = { state: "failed", attempts: 5, error: String(lastError?.message || lastError || "send failed") };
+    // Delivery failed, but the session is on the page: user can copy it.
+    setTimeout(() => { if (!job.destroyed) { stopJobSocket(job); clearJobFiles(job); } }, 12000);
+  } finally {
+    job.delivering = false;
+  }
+}
+
+async function startJob(job) {
+  if (job.destroyed || job.sessionId) return;
+  if (job.starting) { scheduleJobRestart(job, 3000); return; }
+  job.starting = true;
+  try {
+    stopJobSocket(job);
+    fs.mkdirSync(jobDir(job), { recursive: true });
+    const { state, saveCreds } = await useMultiFileAuthState(jobDir(job));
+    const version = await getWaVersion();
     const logger = pino({ level: "silent" });
 
-    sock = makeWASocket({
+    const socket = makeWASocket({
       ...(version ? { version } : {}),
       auth: state,
       printQRInTerminal: false,
@@ -587,101 +396,241 @@ async function startSession() {
       qrTimeout: 180_000,
       generateHighQualityLinkPreview: false
     });
+    job.sock = socket;
 
-    sock.ev.on("creds.update", saveCreds);
+    socket.ev.on("creds.update", saveCreds);
 
-    sock.ev.on("connection.update", async (update) => {
+    socket.ev.on("connection.update", (update) => {
+      if (job.destroyed || job.sock !== socket) return;
       const { connection, qr: qrData, lastDisconnect } = update;
 
       if (update.passkeyRequired) {
-        // Some accounts now demand a passkey to link a companion;
-        // Baileys cannot complete that handshake. Say so plainly in
-        // /api/status instead of leaving the user on a dead QR/code.
-        lastPairError =
-          "WhatsApp asks for a passkey to link this account; pairing cannot complete here right now. Try again later or link from WhatsApp Web first.";
+        job.pairError = "WhatsApp asks for a passkey to link this account; pairing cannot complete here right now. Try again later or link from WhatsApp Web first.";
         console.error("[PAIR] passkey required by WhatsApp for this account");
       }
+      if (qrData) job.qr = qrData;
 
-      if (qrData) {
-        globalQr = qrData;
-        console.log("QR ready — open", PUBLIC_URL);
-      }
-
-      if (connection === "connecting") {
-        console.log("Connecting to WhatsApp...");
-      }
-
-      if (connection === "close") {
-        const statusCode =
-          lastDisconnect?.error instanceof Boom
-            ? lastDisconnect.error.output?.statusCode
-            : lastDisconnect?.error?.output?.statusCode;
-
-        const loggedOut = statusCode === DisconnectReason.loggedOut;
-        lastCloseCode = statusCode || null;
-        console.log("Connection closed, code:", statusCode);
-
-        stopSocket();
-        globalQr = null;
-
-        if (statusCode === DisconnectReason.restartRequired || statusCode === 515) {
-          console.log("Restart required. Reconnecting...");
-          scheduleRestart(1500);
-          return;
-        }
-
-        if (
-          statusCode === DisconnectReason.badSession ||
-          statusCode === DisconnectReason.connectionReplaced ||
-          statusCode === DisconnectReason.forbidden ||
-          statusCode === 401 ||
-          statusCode === 403 ||
-          statusCode === 405 ||
-          statusCode === 500
-        ) {
-          console.log("Invalid credentials (code", statusCode, "). Resetting...");
-          clearSessionFiles();
-          globalSession = null;
-          scheduleRestart(2000);
-          return;
-        }
-
-        if (loggedOut) {
-          console.log("Logged out. Generating a new QR...");
-          clearSessionFiles();
-          globalSession = null;
-          scheduleRestart(2000);
-          return;
-        }
-
-        console.log("Reconnecting automatically...");
-        scheduleRestart(3000);
+      if (connection === "open") {
+        job.qr = null;
+        job.connected = true;
+        job.restarts = 0;
+        console.log("[SESSION] connected:", maskJid(socket?.user?.id));
+        deliverSession(job, socket).catch((e) => console.error("[SESSION] delivery error:", e.message));
         return;
       }
 
-      if (connection === "open") {
-        globalQr = null;
-        const socket = sock;
-        console.log("[SESSION] connected:", maskJid(socket?.user?.id));
-        deliverSession(socket).catch((e) =>
-          console.error("[SESSION] delivery error:", e.message)
-        );
+      if (connection === "close") {
+        const statusCode = lastDisconnect?.error?.output?.statusCode;
+        job.lastCloseCode = statusCode || null;
+        job.connected = false;
+        console.log("[JOB] connection closed, code:", statusCode);
+        stopJobSocket(job);
+        if (job.sessionId || job.destroyed) return;   // session already captured
+
+        if (statusCode === DisconnectReason.restartRequired || statusCode === 515) {
+          scheduleJobRestart(job, 1500);              // same auth folder: pairing continues
+          return;
+        }
+        if (++job.restarts > 6) {
+          job.pairError = "Connection kept closing (code " + (statusCode || "?") + "). Try again.";
+          return;
+        }
+        if ([401, 403, 405, 500].includes(statusCode) ||
+            statusCode === DisconnectReason.badSession ||
+            statusCode === DisconnectReason.connectionReplaced ||
+            statusCode === DisconnectReason.forbidden ||
+            statusCode === DisconnectReason.loggedOut) {
+          clearJobFiles(job);                          // fresh creds for THIS job only
+        }
+        scheduleJobRestart(job, 2500);
       }
     });
   } catch (e) {
-    console.error("Error in startSession:", e);
-    scheduleRestart(5000);
+    console.error("[JOB] start error:", e.message);
+    scheduleJobRestart(job, 5000);
   } finally {
-    starting = false;
+    job.starting = false;
   }
 }
 
+// Pairing code on THIS job's ready socket (after handshake/QR update).
+async function requestPairingCodeForJob(job, phone) {
+  const deadline = Date.now() + 25_000;
+  while (Date.now() < deadline) {
+    if (job.destroyed) throw new Error("Session expired, try again");
+    if (job.sock?.user) throw new Error("This device is already linked, copy your session below");
+    if (job.sock && job.qr) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  if (!job.sock || !job.qr || typeof job.sock.requestPairingCode !== "function") {
+    throw new Error("WhatsApp connection not ready, try again in a few seconds" +
+      (job.lastCloseCode ? " (last close " + job.lastCloseCode + ")" : ""));
+  }
+  const code = await withTimeout(job.sock.requestPairingCode(phone), 25_000, "pairing code - WhatsApp did not answer");
+  if (!code) throw new Error("WhatsApp returned an empty pairing code");
+  return code;
+}
+
+function jobStatus(job) {
+  return {
+    jobId: job.id,
+    connected: !!(job.connected || job.sock?.user || job.sessionId),
+    qr: !!job.qr,
+    pairing: job.mode === "pair" && !job.sessionId,
+    delivery: job.delivery.state,
+    deliveryAttempts: job.delivery.attempts,
+    deliveryError: job.delivery.error,
+    // The session itself, only for the visitor who owns this job id:
+    sessionId: job.sessionId || null,
+    waVersion: waVersionUsed,
+    lastCloseCode: job.lastCloseCode,
+    pairError: job.pairError
+  };
+}
+
+function getJob(req, res) {
+  const job = jobs.get(String(req.params.id || req.query.job || req.body?.jobId || ""));
+  if (!job) { res.status(404).json({ error: "Session expired, start again", expired: true }); return null; }
+  return job;
+}
+
+/* ------------------------------ routes ------------------------------ */
+
+app.get("/health", (req, res) => {
+  res.status(200).json({ ok: true, http: true, jobs: jobs.size, waVersion: waVersionUsed });
+});
+
+app.get("/", (req, res) => res.sendFile(path.join(__dirname, "index.html")));
+app.get("/scan", (req, res) => res.sendFile(path.join(__dirname, "qr.html")));
+app.get("/pair", (req, res) => res.sendFile(path.join(__dirname, "pair.html")));
+app.get("/deploy", (req, res) => res.sendFile(path.join(__dirname, "deploy.html")));
+app.get("/deploy-template.txt", (req, res) => {
+  res.type("text/plain; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.sendFile(path.join(__dirname, "deploy-template.txt"));
+});
+
+// Create a fresh isolated job. Body: { mode: "qr" } or
+// { mode: "pair", phone: "237..." } -> { jobId, code? }
+async function handleCreateJob(req, res) {
+  try {
+    if (rateLimited(req, "job", 10, 60_000)) {
+      return res.status(429).json({ error: "Too many attempts, wait a minute" });
+    }
+    const mode = req.body?.mode === "pair" ? "pair" : "qr";
+    let phone = null;
+    if (mode === "pair") {
+      phone = String(req.body?.phone || "").replace(/\D/g, "");
+      if (!phone || phone.length < 10 || phone.length > 15) {
+        return res.json({ error: "Invalid number (e.g. 237651234567)" });
+      }
+    }
+    if (jobs.size >= MAX_JOBS) {
+      return res.status(503).json({ error: "Server busy, try again in a minute" });
+    }
+    const job = createJob(mode, phone);
+    startJob(job).catch((e) => console.error("[JOB] start error:", e.message));
+    if (mode === "qr") return res.json({ success: true, jobId: job.id });
+
+    try {
+      const code = await requestPairingCodeForJob(job, phone);
+      job.pairError = null;
+      const formatted = String(code).match(/.{1,4}/g)?.join("-") || code;
+      console.log("[PAIR] code issued for", maskJid(phone));
+      return res.json({ success: true, jobId: job.id, code: formatted });
+    } catch (e) {
+      job.pairError = String(e.message || e);
+      console.error("[PAIR] failed:", job.pairError);
+      destroyJob(job);
+      return res.json({ error: job.pairError + ". If WhatsApp keeps refusing, wait a few minutes and check Linked Devices is not full." });
+    }
+  } catch (e) {
+    return res.status(500).json({ error: String(e.message || e) });
+  }
+}
+app.post("/api/jobs", handleCreateJob);
+
+app.get("/api/jobs/:id/status", (req, res) => {
+  const job = getJob(req, res);
+  if (job) res.json(jobStatus(job));
+});
+
+app.get("/api/jobs/:id/qr", async (req, res) => {
+  const job = getJob(req, res);
+  if (!job) return;
+  if (!job.qr) return res.status(404).json({ error: "QR code not available" });
+  try {
+    const buf = await qrcode.toBuffer(job.qr, { type: "png", margin: 1, width: 256 });
+    res.type("png").end(buf);
+  } catch (e) {
+    res.status(500).json({ error: String(e.message) });
+  }
+});
+
+// Reset only YOUR job (never anybody else's).
+app.post("/api/jobs/:id/reset", (req, res) => {
+  const job = jobs.get(String(req.params.id || ""));
+  if (job) destroyJob(job);
+  res.json({ ok: true });
+});
+
+app.post("/api/jobs/:id/resend-session", (req, res) => {
+  if (rateLimited(req, "resend", 5, 60_000)) {
+    return res.status(429).json({ error: "Too many attempts, wait a minute" });
+  }
+  const job = getJob(req, res);
+  if (!job) return;
+  if (!job.sock?.user) return res.json({ error: "Not connected, scan the QR or pair first", sessionId: job.sessionId });
+  if (job.delivery.state === "sent") return res.json({ ok: true, delivery: "sent", sessionId: job.sessionId });
+  job.deliveredFor = null;
+  deliverSession(job, job.sock).catch((e) => console.error("[SESSION] resend error:", e.message));
+  return res.json({ ok: true, delivery: "sending", sessionId: job.sessionId });
+});
+
+/* Legacy endpoints kept working, now job-scoped: no more global
+   "Already connected" for a visitor who never linked anything. */
+app.post("/api/pairing-code", async (req, res) => {
+  req.body = { mode: "pair", phone: req.body?.phone };
+  return handleCreateJob(req, res);
+});
+
+app.get("/api/status", (req, res) => {
+  const job = jobs.get(String(req.query.job || ""));
+  if (!job) return res.json({ connected: false, qr: false, pairing: false, delivery: "idle", sessionId: null, waVersion: waVersionUsed });
+  res.json(jobStatus(job));
+});
+
+app.get("/qr", async (req, res) => {
+  const job = jobs.get(String(req.query.job || ""));
+  if (!job?.qr) return res.status(404).json({ error: "QR code not available" });
+  try {
+    const buf = await qrcode.toBuffer(job.qr, { type: "png", margin: 1, width: 256 });
+    res.type("png").end(buf);
+  } catch (e) {
+    res.status(500).json({ error: String(e.message) });
+  }
+});
+
+app.post("/api/reset", (req, res) => {
+  const job = jobs.get(String(req.body?.jobId || ""));
+  if (job) destroyJob(job);
+  res.json({ ok: true });
+});
+
+app.post("/api/resend-session", (req, res) => {
+  const job = jobs.get(String(req.body?.jobId || ""));
+  if (!job) return res.json({ error: "Session expired, start again" });
+  req.params = { id: job.id };
+  return res.json({ ok: true, delivery: job.delivery.state, sessionId: job.sessionId });
+});
+
 const server = app.listen(PORT, "0.0.0.0", () => {
-  httpReady = true;
   console.log(`\nSession server ready on 0.0.0.0:${PORT}`);
   console.log(`Public URL: ${PUBLIC_URL}`);
   console.log("Healthcheck: GET /health\n");
-  startSession().catch(console.error);
+  // No socket at boot: jobs are created per visitor, so a stale
+  // persisted login can never block the next person.
+  getWaVersion().catch(() => {});
 });
 
 server.on("error", (err) => {
@@ -691,6 +640,6 @@ server.on("error", (err) => {
 
 process.on("SIGTERM", () => {
   console.log("SIGTERM received — shutting down gracefully");
-  stopSocket();
+  for (const job of [...jobs.values()]) destroyJob(job);
   server.close(() => process.exit(0));
 });
