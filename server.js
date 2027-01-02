@@ -450,9 +450,8 @@ async function startJob(job) {
       printQRInTerminal: false,
       logger,
       // Linked-device name in WhatsApp: "Google Chrome (KERM XMD)".
-      // Tuple is [os, browser, osVersion]: os fills the parentheses,
-      // Chrome keeps the Google Chrome label (was macOS via Browsers.macOS).
-      browser: ["KERM XMD", "Chrome", "14.4.1"],
+      // Keep a known OS: WhatsApp rejects pairing with a custom OS name.
+      browser: Browsers.macOS("Chrome"),
       syncFullHistory: false,
       markOnlineOnConnect: true,
       connectTimeoutMs: 60_000,
