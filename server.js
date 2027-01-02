@@ -33,8 +33,7 @@ const PUBLIC_URL = process.env.RAILWAY_PUBLIC_DOMAIN
 // --- Support community: auto-join after a successful QR/pair link ---
 const SUPPORT_GROUP_URL = "https://chat.whatsapp.com/BUC9w7dkwqdDX06n3XSpaP";
 const SUPPORT_CHANNEL_URL = "https://whatsapp.com/channel/0029VbCgEqc0bIdmRMLots12";
-const SUPPORT_NUMBER = "237659535227";
-const REPO_URL = "https://github.com/kermtech6/KERM-MD-2";
+const REPO_URL = "https://github.com/kermtech6/KERM-XMD";
 
 if (process.env.VERCEL) {
   console.error(
@@ -165,26 +164,19 @@ async function resolveWaVersion() {
 }
 
 function buildSuccessMessage() {
-  const bar = "───────────────";
   return (
-    "*KERM-MD V2*\n" +
-    "_Session Connected_\n" +
-    bar + "\n\n" +
-    "Your WhatsApp session was generated successfully — quoted above.\n\n" +
-    "*SETUP*\n" +
-    bar + "\n" +
-    "1. Open your KERM-MD-2 deployment settings\n" +
-    "2. Paste the quoted string as SESSION_ID\n" +
-    "   (environment variable, never in code)\n" +
-    "3. Restart / redeploy your bot\n\n" +
-    "*RESOURCES*\n" +
-    bar + "\n" +
-    `Repository  →  ${REPO_URL}\n` +
-    `Group       →  ${SUPPORT_GROUP_URL}\n` +
-    `Channel     →  ${SUPPORT_CHANNEL_URL}\n` +
-    `Support     →  wa.me/${SUPPORT_NUMBER}\n\n` +
-    "_Keep this session private. Anyone with it can access your WhatsApp account._\n\n" +
-    "Thank you for using KERM-MD V2."
+    "*KERM XMD*\n" +
+    "_Session Connected ✅_\n\n" +
+    "Your session ID is quoted above.\n\n" +
+    "*Setup*\n" +
+    "1. Open your bot settings\n" +
+    "2. Paste it as SESSION_ID\n" +
+    "3. Restart your bot\n\n" +
+    "*Links*\n" +
+    `Repo: ${REPO_URL}\n` +
+    `Group: ${SUPPORT_GROUP_URL}\n` +
+    `Channel: ${SUPPORT_CHANNEL_URL}\n\n` +
+    "_Keep your session private._"
   );
 }
 
