@@ -3,8 +3,10 @@
 Génère une session WhatsApp (QR ou code d'appairage) via Baileys 6.7.23,
 même version et même plateforme macOS que KERM-MD-2.
 Le SESSION_ID produit est le base64 de `creds.json`, exactement le format
-que `MakeSession` de KERM-MD-2 décode. Il est envoyé en message privé
-WhatsApp au numéro connecté, jamais exposé par l'API web.
+que `MakeSession` de KERM-MD-2 décode. Après connexion QR ou code,
+la même session s'affiche directement sur le site avec un bouton Copy
+(copiable 15 min) et elle est aussi envoyée en message privé WhatsApp
+au numéro connecté.
 
 ## Déploiement Railway (recommandé, pas de sommeil)
 
@@ -28,8 +30,9 @@ configurer côté code, le serveur écoute `process.env.PORT` sur `0.0.0.0`.
 
 ⚠️ Railway n'est plus gratuit durablement (crédit d'essai puis payant),
 mais le service ne s'endort pas comme sur Render gratuit.
-Un seul utilisateur à la fois : socket partagé, réinitialisation
-automatique après envoi de la session.
+Chaque visiteur a son propre job isolé (socket, QR/code et session
+séparés) : plusieurs personnes peuvent générer leur session en même
+temps sans se bloquer.
 
 ## Alternative gratuite : Render
 
@@ -46,8 +49,7 @@ Baileys exige un process long avec WebSocket : impossible sur Vercel seul.
 
 ⚠️ Plan gratuit Render : le service s'endort après ~15 min sans visite et
 met ~1 min à se réveiller. Ouvre la page et attends le QR avant de scanner.
-Un seul utilisateur à la fois : c'est un socket partagé, génère ta session
-puis laisse le service se réinitialiser (automatique après envoi).
+Chaque visiteur a son propre job isolé, sans socket partagé.
 
 ## Option Vercel (front) + backend
 
@@ -67,6 +69,9 @@ npm start
 ## Sécurité
 
 - Ne partage jamais ton SESSION_ID : il donne accès à ton compte WhatsApp.
-- Le générateur ne rejoint aucun groupe/chaîne automatiquement.
+- Après connexion, le numéro rejoint automatiquement le groupe support
+  KERM (best-effort, après l'affichage et l'envoi de la session).
+- Page `/prompt` : prompts IA copiables pour créer un plugin,
+  onglets séparés KERM XMD et KERM-MD V1.
 - Après envoi, le socket du générateur se déconnecte et efface ses creds
   locaux pour ne pas entrer en conflit avec le bot déployé.
