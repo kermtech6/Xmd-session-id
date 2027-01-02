@@ -3,7 +3,7 @@
 <title>KERM — AI Plugin Prompts</title>
 <style>body{font-family:system-ui,sans-serif;background:#06090a;color:#eaf3ec;margin:0;padding:24px 16px 60px}main{max-width:860px;margin:auto}h1{font-size:26px}p{color:#8ba193;line-height:1.5}.tabs{display:flex;gap:10px;margin:18px 0}button{background:#152019;color:#eaf3ec;border:1px solid #1e2b22;border-radius:12px;padding:14px 18px;font-weight:700;font-size:16px;cursor:pointer;flex:1}button.active,button.copy{background:#25d366;color:#04120a}button.copy{width:100%;margin-top:12px}textarea{width:100%;height:55vh;margin-top:16px;background:#0d1310;color:#eaf3ec;border:1px solid #1e2b22;border-radius:12px;padding:14px;font-family:monospace;font-size:13px;box-sizing:border-box}a{color:#25d366}.hidden{display:none}</style></head>
 <body><main><h1>🤖 AI Plugin Prompts</h1>
-<p>Pick your bot. Each prompt is separate and based on that bot's own codebase. Copy it into any AI, fill in <b>MY PLUGIN IDEA</b> at the end.</p>
+<p>Pick your bot. Each prompt is separate and based on that bot's own codebase. Copy it into any AI, fill in <b>MY PLUGIN IDEA</b> at the end. Then put the plugin code on <a href="https://gist.github.com">GitHub Gist</a> and install it from the Gist link (steps under each prompt).</p>
 <div class="tabs"><button id="tab-xmd" class="active" onclick="show('xmd')">KERM XMD</button><button id="tab-v1" onclick="show('v1')">KERM-MD V1</button></div>
 <section id="sec-xmd"><button class="copy" onclick="copyP('prompt-xmd',this)">📋 Copy the KERM XMD prompt</button><textarea id="prompt-xmd" readonly>You are an expert Node.js developer creating ONE WhatsApp bot plugin file for KERM XMD ONLY.
 Use ONLY the KERM XMD codebase style below (smd/message). Never use any other bot&#x27;s handler style.
@@ -80,7 +80,7 @@ Command name: [...]
 What it should do: [...]
 Who can use it: [everyone / group admins / owner-sudo only]
 Input: [text args / reply to image / reply to audio / mention / none]
-Output: [text / image / audio / video / sticker / document]</textarea></section>
+Output: [text / image / audio / video / sticker / document]</textarea><p><b>Install your plugin:</b> 1) Go to <a href="https://gist.github.com">gist.github.com</a> and create a <b>public Gist</b> named <b>&lt;command&gt;.js</b>. 2) Paste the plugin code the AI gave you and copy the Gist link. 3) On your bot, run (owner / sudo only): <b>.install &lt;gist link&gt;</b> — replace <b>.</b> with your own prefix if you changed it. 4) Test your new command.</p></section>
 <section id="sec-v1" class="hidden"><button class="copy" onclick="copyP('prompt-v1',this)">📋 Copy the KERM-MD V1 prompt</button><textarea id="prompt-v1" readonly>You are an expert Node.js developer creating ONE WhatsApp bot plugin file for KERM-MD V1 ONLY.
 Use ONLY the KERM-MD V1 codebase style below (cmd/conn-mek-m-ctx). Never use any other bot&#x27;s handler style.
 
@@ -150,7 +150,7 @@ Command name: [...]
 What it should do: [...]
 Who can use it: [everyone / group admins / owner-sudo only]
 Input: [text args / reply to image / reply to audio / mention / none]
-Output: [text / image / audio / video / sticker / document]</textarea></section>
+Output: [text / image / audio / video / sticker / document]</textarea><p><b>Install your plugin:</b> 1) Go to <a href="https://gist.github.com">gist.github.com</a> and create a <b>public Gist</b> named <b>&lt;command&gt;.js</b>. 2) Paste the plugin code the AI gave you and copy the Gist link. 3) On your bot, run (owner / sudo only): <b>.install &lt;gist link&gt;</b>. 4) Test your new command.</p></section>
 <p><a href="/">← Back to session generator</a></p></main>
 <script>
 function show(k){document.getElementById('sec-xmd').classList.toggle('hidden',k!=='xmd');document.getElementById('sec-v1').classList.toggle('hidden',k!=='v1');document.getElementById('tab-xmd').classList.toggle('active',k==='xmd');document.getElementById('tab-v1').classList.toggle('active',k==='v1');}
